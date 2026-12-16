@@ -456,6 +456,7 @@ input[type="color" i]::-webkit-color-swatch {
   align-items: stretch;
 }
 .gn-popup-menu-item {
+  flex: 0 0 auto;
   justify-content: flex-start;
   gap: 8px;
   padding: 6px 10px;
@@ -480,6 +481,7 @@ input[type="color" i]::-webkit-color-swatch {
   pointer-events: none;
 }
 .gn-popup-menu-item.gn-separator {
+  width: auto; /* 100% + margin would overflow the menu and show a scrollbar */
   height: 1px;
   padding: 0;
   margin: 4px 2px;
