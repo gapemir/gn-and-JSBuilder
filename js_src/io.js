@@ -414,5 +414,82 @@ namespace gn.io {
     Request.interceptors = { request: [], response: [] };
     Request.authProvider = null;
     Request.onUnauthorized = null;
-
+    
+    /**
+     * WebSocket with automatic reconnect (exponential backoff), JSON messages and a send queue.
+     *   const ws = new gn.io.Socket("wss://host/ws");
+     *   ws.addEventListener("message", e => console.log(e.data));
+     *   ws.send({ type: "hello" });
+     * Events: open, close, message (data: parsed JSON or text), error, reconnecting (data: attempt)
+     */
+    class Socket extends gn.core.Object {
+        constructor(url, options = {}) {
+            super();
+            this._url = url;
+            this._opts = globalThis.Object.assign({ protocols: undefined, reconnect: true, maxDelay: 30000, json: true, autoConnect: true }, options);
+            this._ws = null;
+            this._queue = [];
+            this._attempt = 0;
+            this._timer = null;
+            this._closedByUser = false;
+            if (this._opts.autoConnect) {
+                this.connect();
+            }
+        }
+        _destructor() {
+            this.close();
+        }
+        get connected() {
+            return !!this._ws && this._ws.readyState === WebSocket.OPEN;
+        }
+        connect() {
+            this._closedByUser = false;
+            clearTimeout(this._timer);
+            const ws = new WebSocket(this._url, this._opts.protocols);
+            this._ws = ws;
+            ws.onopen = () => {
+                this._attempt = 0;
+                const q = this._queue;
+                this._queue = [];
+                q.forEach(m => ws.send(m));
+                this.sendEvent("open");
+            };
+            ws.onmessage = (ev) => {
+                let data = ev.data;
+                if (this._opts.json && typeof data === "string") {
+                    try {
+                        data = JSON.parse(data);
+                    } catch (e) {
+                        // plain text
+                    }
+                }
+                this.sendEvent("message", data);
+            };
+            ws.onerror = () => this.sendEvent("error");
+            ws.onclose = (ev) => {
+                this.sendEvent("close", { code: ev.code, reason: ev.reason });
+                if (this._ws === ws && !this._closedByUser && this._opts.reconnect && !this.disposed) {
+                    const delay = Math.min(this._opts.maxDelay, 500 * Math.pow(2, this._attempt++)) * (0.8 + Math.random() * 0.4);
+                    this.sendEvent("reconnecting", this._attempt);
+                    this._timer = setTimeout(() => this.connect(), delay);
+                }
+            };
+        }
+        send(message) {
+            const data = this._opts.json && typeof message !== "string" && !(message instanceof Blob) && !(message instanceof ArrayBuffer) ? JSON.stringify(message) : message;
+            if (this.connected) {
+                this._ws.send(data);
+            } else {
+                this._queue.push(data);
+            }
+        }
+        close(code = 1000, reason = "") {
+            this._closedByUser = true;
+            clearTimeout(this._timer);
+            if (this._ws) {
+                this._ws.close(code, reason);
+                this._ws = null;
+            }
+        }
+    }
 }

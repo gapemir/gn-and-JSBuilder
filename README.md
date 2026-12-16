@@ -68,8 +68,11 @@ switch statements, trailing new lines and objects without trailing commas all wo
 | `gn.ui.list` / `gn.ui.tile` | tree `List` and folder style `TileContainer`, both with search and sorting |
 | `gn.ui.anim` | `Animation` (Web Animations API, presets, cancellation, reduced motion) |
 | `gn.model` | `TreeModel`, `FilterSortTreeModel`, `SelectionModel` |
-| `gn.io` | `Request` (fetch with timeouts, interceptors, auth, upload progress), `Storage`, `Cookie`, `Url`, `Clipboard` |
+| `gn.data` | `Store` (observable state, persistence, two way binding) |
 | `gn.locale` | `LocaleManager`, `LocaleString` (live re-translation, plurals, fallback locale) |
+
+See [docs/core.md](docs/core.md) for events, lifetime, popups, windows, animations, models, 
+[docs/ui.md](docs/ui.md) and [docs/input.md](docs/input.md) for widgets
 
 ## Tests
 
