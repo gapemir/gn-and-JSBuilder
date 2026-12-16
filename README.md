@@ -1,71 +1,47 @@
-# Welcome to my simple JS framework/UI library
-It has classes for many simple things in UI including event system and translating.<br/>
-Project also has my JSBuilder which combines js files into one so we dont have to mess with modules because they suck.<br/>
-JS files that JSBuilder works with are not typical as they have namespaces defined at the top line.
-</br>
-Example code in pure js.
-```js
-let cont = document.createElement("div");
-cont.classList.add("fileCont", "fileTileFirst");
-let sp1 = document.createElement("span");
-sp1.innerText = "Upload a file";
-cont.appendChild(sp1)
-let fileInput = document.createElement("input");
-fileInput.type = "file";
-fileInput.id = "fileInput"
-cont.appendChild(fileInput);
-sp1 = document.createElement("span");
-sp1.innerText = "Rename file (Optional):";
-cont.append(sp1);
-let nameOfFile = document.createElement("input");
-nameOfFile.type = "text";
-nameOfFile.id = "fileName";
-nameOfFile.placeholder = "whitout file extension";
-contappendChild(nameOfFile);
-let but1 = document.createElement("button");
-but1.innerText = "Upload";
-but1.onclick = this._uploadFile.bind(this);
-contappendChild(but1);
-```
-Example in gn.js
-```js
-let cont = new gn.ui.container.Column("fileCont fileTileFirst");
-cont.add(new gn.ui.basic.Label("Upload a file"))
-this._firstItem.fileInput = new gn.ui.input.File();
-cont.add(this._firstItem.fileInput);
-cont.add(new gn.ui.basic.Label("Rename file (optional):"))
-this._firstItem.nameOfFile = new gn.ui.input.Line("", "file whitout extension");
-cont.add(this._firstItem.nameOfFile);
-let but1 = new gn.ui.control.Button("", "Upload");
-but1.addEventListener("click", this._uploadFile, this);
-cont.add(but1);
-```
-### About JSBuilder
-JSBuilder is a simple tool that converts js files into a big file. It requires a builder.config file. example:
-```
- version=1.0.0
- strict=true
- src=js_src/
- out=gn.js
+# gn — a small component framework for web apps, plus JSBuilder
 
- file1.js
- file2.js
+gn is a class based UI framework: widgets wrap DOM elements, events bubble through widgets,
+every object has an explicit lifetime (`dispose()`), and data views (lists, tiles) are driven by models.
+JSBuilder bundles the namespaced source files into one script, so there are no modules or bundlers to configure.
+
+```js
+let cont = new gn.ui.container.Column("fileCont", 6);
+cont.add(new gn.ui.basic.Label("Upload a file"));
+const file = cont.add(new gn.ui.input.File(true));       // also accepts dropped files
+const upload = cont.add(new gn.ui.control.Button("Upload", "gn-primary"));
+upload.addEventListener("click", () => this._upload(file.files), this);
 ```
-example of js file:
+
+## Building
+
+```
+python3 builder.py                 # js_src/ -> gn.js   (no dependencies, Python 3.9+)
+python3 builder.py --check         # also runs `node --check` on the output
+python3 builder.py --watch         # rebuild on change
+python3 builder.py -s src -o app.js
+```
+
+If a `builder.config` exists in the folder (or `--config file` is given) it is used:
+
+```
+src=pod_js/
+out=pod.js
+strict=true
+# optional explicit file list (otherwise all .js files in src)
+file1.js
+```
+
+A source file declares one or more namespaces:
+
 ```js
 namespace gn.ui.container {
-    class Row extends gn.ui.basic.Widget {
-        constructor(classList) {
-            super("div", classList);
-            this.addClass("gn-container-row")
-        }
+    const PRIVATE = 5;                     // file private
+    class Row extends gn.ui.basic.Widget { // -> gn.ui.container.Row
+        static static() { }                // called once after every file is loaded
     }
-    class Column extends gn.ui.basic.Widget {
-        constructor(classList) {
-            super("div", classList);
-            this.addClass("gn-container-column")
-        }
-    }
+    Row.DEFAULTS = { gap: 5 };             // -> gn.ui.container.Row.DEFAULTS
+    function helper() { }                  // -> gn.ui.container.helper
+    direction = gn.lang.Enum({ Row: 1 })   // -> gn.ui.container.direction
 }
 ```
 
