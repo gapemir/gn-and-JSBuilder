@@ -398,14 +398,21 @@ input[type="color" i]::-webkit-color-swatch {
   background-color: var(--gn-blocker);
   z-index: 999;
 }
+/* centered with margins, transform is left free for the show/hide/shake/pulse animations */
 .gn-dialog {
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  inset: 0;
+  margin: auto;
+  width: fit-content;
+  height: fit-content;
   min-width: min(340px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
   max-height: calc(100dvh - 24px);
   overflow: hidden;
+}
+/* placed next to an anchor (placeTo), left and top are set inline */
+.gn-dialog[data-placement] {
+  inset: auto;
+  margin: 0;
 }
 .gn-dialog .gn-dialog-header,
 .gn-dialog .gn-dialog-footer {
