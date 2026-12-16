@@ -14,488 +14,628 @@ namespace gn.ui.container {
             super(new gn.ui.layout.Grid(gap, columns, rows), "div", classList);
         }
     }
+
+    /**
+     * Shows one child at a time. Switching can be animated:
+     *   stack.setAnimationMode("left")  // slide, new page comes from the right when going forward
+     *   stack.setAnimationMode("fade")
+     *   stack.setAnimationMode(null)    // no animation
+     * Events: currentChanged {current, previous}
+     */
     class Stack extends gn.ui.basic.Widget {
         constructor(classList) {
-            super( null, "div", classList );
-            this._order = []
-            this._currentWidget;
-            this._prevWidget;
-            // this._animations = {};
+            super(null, "div", classList);
+            this.addClass("gn-stack");
+            this._currentWidget = null;
+            this._prevWidget = null;
             this._animDir = null;
-            this._animLoop = false;
-            this._animBounceDir = true; // it means it will go forward to animDir
-            this._animnOnEdge = true; // means anim is on edge
-            this.addClass( "gn-stack" );
-            /*
-            round up|down|left|right
-            bounce up|down|left|right
-            */
+            this._animLoop = true;
+            this._duration = 280;
         }
         get currentWidget() {
             return this._currentWidget;
         }
-        /**
-         * 
-         * @param {gn.ui.basic.Widget} child 
-         * @param {{dir: string, reverse: boolean}} animation // TODO true default, from right to left
-         * dir = left|right|up|down
-         * reverse -on way out
-         */
-        add( child, animation ) {
-            child.addClass( "gn-stack-child" );
-            super.add( child );
-            this._order.push( child );
-            if( !this._currentWidget ) {
+        get currentIndex() {
+            return this._children.indexOf(this._currentWidget);
+        }
+        get count() {
+            return this._children.length;
+        }
+        set duration(value) {
+            this._duration = value;
+        }
+        get duration() {
+            return this._duration;
+        }
+        _childAdded(child) {
+            child.addClass("gn-stack-child");
+            if (!this._currentWidget) {
                 this._currentWidget = child;
-            }
-            else {
+                child.show();
+            } else {
                 child.exclude();
             }
         }
-        remove( child ) {
-            child.removeClass( "gn-stack-child" );
-            super.remove( child);
-            if( child == this._currentWidget ) {
-                this.next();
-                this._prevWidget = null; // clear reference to removed obj
+        _childRemoved(child) {
+            child.removeClass("gn-stack-child");
+            gn.ui.anim.Animation.cancel(child, "stack");
+            if (child === this._prevWidget) {
+                this._prevWidget = null;
             }
-            this._order.splice( this._order.indexOf( child ), 1 )
+            if (child === this._currentWidget) {
+                this._currentWidget = null;
+                const next = this._children[0] || null;
+                if (next) {
+                    this._currentWidget = next;
+                    next.show();
+                    this.sendEvent("currentChanged", { current: next, previous: null });
+                }
+            }
         }
         /**
-         * 
-         * @param {string} dir left|right|up|down
-         * @param {boolean} loop if it loops or bounces, default = true
+         * @param {String} dir left|right|up|down (slide) | fade | null
+         * @param {Boolean} loop next() after the last child goes to the first one (otherwise it stays)
          */
-        setAnimationMode( dir, loop = true ) {
-            if( ![ "left", "right", "up", "down" ].includes( dir ) ) {
-                this._animDir = null;
-                return;
-            }
-            this._animDir = dir;
+        setAnimationMode(dir, loop = true) {
+            this._animDir = ["left", "right", "up", "down", "fade"].includes(dir) ? dir : null;
             this._animLoop = loop;
         }
-        activate( widget, forward = true ) {
-            if( widget == null ){
-                return;
+        get animationMode() {
+            return this._animDir;
+        }
+        activate(widget, forward = true) {
+            if (gn.lang.Var.isNull(widget) || widget === this._currentWidget || this._children.indexOf(widget) < 0) {
+                return false;
             }
-            this._prevWidget = this._currentWidget;
+            const prev = this._currentWidget;
+            this._prevWidget = prev;
             this._currentWidget = widget;
+            gn.ui.anim.Animation.cancel(widget, "stack");
+            widget.show();
+            this.sendEvent("currentChanged", { current: widget, previous: prev });
 
-            let x = this._processAnimation( this._prevWidget, true, forward );
-            x ? this._prevWidget.setStyle( "transform", x ) : null;
-
-            
-            let y = this._processAnimation( this._currentWidget, false, forward );
-            y ? this._currentWidget.setStyle( "transform", y ) : null;
-            this._currentWidget.show();
-
-            if( x ) {
-                gn.event.Timer.singleShot( this, () => {
-                    this._currentWidget.setStyle( "transform", "translate( 0 )" ); 
-                }, 1 );
-                gn.event.Timer.singleShot( this, () => { 
-                    this._prevWidget?.exclude(); 
-                }, 500 );
+            if (!prev) {
+                return true;
+            }
+            if (!this._animDir || !this.element.isConnected) {
+                prev.exclude();
+                return true;
+            }
+            let inAnim, outAnim;
+            if (this._animDir === "fade") {
+                inAnim = ["fadeIn", {}];
+                outAnim = ["fadeOut", {}];
             } else {
-                this._prevWidget.exclude(); 
+                const opposite = { left: "right", right: "left", up: "down", down: "up" };
+                const exitTo = forward ? this._animDir : opposite[this._animDir];
+                inAnim = ["slideIn", { from: opposite[exitTo] }];
+                outAnim = ["slideOut", { from: exitTo }];
             }
-        }
-        _processAnimation( widget, out, forward ) {
-            if( !this._animDir ) {
-                return null;
-            }
-            if( this._animLoop ) {
-                return this._animHelper( this._animDir, forward == out );
-            }
-            else {
-                let ret = this._animHelper( this._animDir, (forward == out) );
-                if( !out ) {
-                    let i = this._order.indexOf( widget )
-                    if( ( this._animDir == "right" || this._animDir == "down" ) ) {
-                        this._animBounceDir ? i++ : i--;
-                    } else{
-                        this._animBounceDir ? i-- : i++;
-                    }
-                    this._animnOnEdge = false;
-                    if( i < 0 ) {
-                        this._animBounceDir = true;
-                        this._animnOnEdge = true;
-                    }
-                    else if( i >= this._order.length ) {
-                        this._animBounceDir = false;
-                        this._animnOnEdge = true;
-                    }
+            prev.addClass("gn-stack-leaving");
+            widget.animate(inAnim[0], globalThis.Object.assign({ channel: "stack", duration: this._duration }, inAnim[1]));
+            prev.animate(outAnim[0], globalThis.Object.assign({ channel: "stack", duration: this._duration }, outAnim[1])).then(() => {
+                if (prev.disposed) {
+                    return;
                 }
-                return ret;
-            }
-            return 
-            
+                prev.removeClass("gn-stack-leaving");
+                if (prev !== this._currentWidget) {
+                    prev.exclude();
+                }
+            });
+            return true;
         }
-        _animHelper( dir, forward ) {
-            let ret = 100;
-            if( dir == "left" || dir == "up" ) {
-                ret = -100;
+        activateIndex(index, forward) {
+            const w = this._children[index];
+            if (gn.lang.Var.isNull(forward)) {
+                forward = index > this.currentIndex;
             }
-            if( !forward ) {
-                ret *= -1;
-            }
-            if( dir == "up" || dir == "down" ){
-                return "translate( 0," + ret + "%)";
-            }
-            return "translate(" + ret + "%)";
+            return this.activate(w, forward);
         }
-        next( skip = false ) {
-            if( !this._animLoop && !this._animBounceDir/*  && this._animnOnEdge */ && !skip ) {
-                this.previous( true );
-                return;
+        next() {
+            let i = this.currentIndex + 1;
+            if (i >= this._children.length) {
+                if (!this._animLoop) {
+                    return false;
+                }
+                i = 0;
             }
-            let i = this._order.indexOf( this._currentWidget ) + 1;
-            this.activate( this._order[ ( i >= this._order.length ? 0 : i ) ], true );
+            return this.activate(this._children[i], true);
         }
-        previous( skip = false ) {
-            if( !this._animLoop && this._animBounceDir /* && this._animnOnEdge */ && !skip ) {
-                this.next( true );
-                return;
+        previous() {
+            let i = this.currentIndex - 1;
+            if (i < 0) {
+                if (!this._animLoop) {
+                    return false;
+                }
+                i = this._children.length - 1;
             }
-            let i = this._order.indexOf( this._currentWidget ) - 1;
-            this.activate( this._order[ ( i < 0 ? this._order.length-1 : i ) ], false );
+            return this.activate(this._children[i], false);
         }
     }
-    class Split extends gn.ui.basic.Widget { // class for two containers and handle in the middle whitch is used to resize containers
-        constructor( layout, handleSize = 1 ) {
-            super( layout || new gn.ui.layout.Row, "div", "gn-split" );
+
+    /**
+     * Panes with draggable handles between them.
+     *   let split = new gn.ui.container.Split(new gn.ui.layout.Row());  // side by side
+     *   split.add(left); split.add(right);
+     *   split.sizes = [0.3, 0.7];
+     * Events: splitterMoved (data: sizes)
+     */
+    class Split extends gn.ui.basic.Widget {
+        constructor(layout, handleSize = 1) {
+            super(layout || new gn.ui.layout.Row(), "div", "gn-split");
             this._handleSize = handleSize;
+            this._panes = [];
+            this._minPaneSize = 30;
         }
-        _addInternal( child, where, refChild ) {
-            if( !this._children.length ){
-                super._addInternal( child, where, refChild );
+        get panes() {
+            return this._panes.slice();
+        }
+        get horizontal() {
+            return this.layoutManager.direction === gn.ui.layout.direction.Row;
+        }
+        set minPaneSize(value) {
+            this._minPaneSize = value;
+        }
+        get minPaneSize() {
+            return this._minPaneSize;
+        }
+        _addInternal(child, where, refChild) {
+            if (child instanceof gn.ui.container.SplitHandle) {
+                super._addInternal(child, where, refChild);
                 return;
             }
-            if( gn.lang.Var.isNull( child ) || gn.lang.Var.isNull( child.element ) ) {
-                throw new Error('Element cannot be null');
+            if (this._panes.length) {
+                const handle = new gn.ui.container.SplitHandle(this.layoutManager.direction, this._handleSize);
+                super._addInternal(handle);
             }
-            super._addInternal( new gn.ui.container.SplitHandle( this.layoutManager.direction, this._handleSize ), where, refChild );
-            super._addInternal( child, where, refChild );
-            for( let i = 1; i < this._children.length - 1; i+=2 ) {
-                this._children[ i ].before = this._children[ i-1 ];
-                this._children[ i ].after = this._children[ i+1 ];
+            super._addInternal(child);
+            child.addClass("gn-split-pane");
+            this._panes.push(child);
+            this._relinkHandles();
+            this.sizes = this._panes.map(() => 1 / this._panes.length);
+        }
+        remove(child) {
+            const idx = this._panes.indexOf(child);
+            if (idx >= 0) {
+                this._panes.splice(idx, 1);
+                child.removeClass("gn-split-pane");
+                child.setStyle("flex");
+                super.remove(child);
+                // remove one handle next to it
+                const handles = this._children.filter(c => c instanceof gn.ui.container.SplitHandle);
+                const extra = handles.length - Math.max(0, this._panes.length - 1);
+                for (let i = 0; i < extra; i++) {
+                    handles[Math.min(idx, handles.length - 1 - i)].dispose();
+                }
+                this._relinkHandles();
+                if (this._panes.length) {
+                    this.sizes = this._panes.map(() => 1 / this._panes.length);
+                }
+                return;
             }
-            gn.event.Timer.singleShot(this, this._devideSize);
+            super.remove(child);
+        }
+        _relinkHandles() {
+            // handles are between panes in DOM order
+            let pane = 0;
+            for (const c of this._children) {
+                if (c instanceof gn.ui.container.SplitHandle) {
+                    c.before = this._panes[pane - 1];
+                    c.after = this._panes[pane];
+                } else {
+                    pane++;
+                }
+            }
+        }
+        /** relative sizes of panes, e.g. [0.25, 0.75] */
+        get sizes() {
+            const grows = this._panes.map(p => parseFloat(p.getStyle("flex-grow")) || 1);
+            const total = grows.reduce((a, b) => a + b, 0) || 1;
+            return grows.map(g => g / total);
+        }
+        set sizes(values) {
+            this._panes.forEach((p, i) => {
+                const v = Math.max(0.0001, values[i] || 0);
+                p.setStyles({ "flex-grow": v, "flex-shrink": 1, "flex-basis": "0px" });
+                if (this.horizontal) {
+                    p.setStyles({ "min-width": "0px", "height": "100%" });
+                } else {
+                    p.setStyles({ "min-height": "0px", "width": "100%" });
+                }
+            });
         }
         _devideSize() {
-            let num = Math.ceil( this._children.length / 2 );
-            let widthOfHandles = Math.floor( this._children.length - num ) * this._handleSize * 100 / this.size.width;
-            let a = ( 100 - widthOfHandles );
-            a = a / num + "%"; // there is a bug in jsbuilder that it breaks if this is in same line as line above
-            for( let child of this._children ){
-                if( !( child instanceof gn.ui.container.SplitHandle ) ) {
-                    if( this.layoutManager.direction == gn.ui.layout.direction.Row ) {
-                        child.width = a;
-                        child.height = "100%";
-                    } else {
-                        child.height = a;
-                        child.width = "100%";
-                    }
-                }
-            }
+            this.sizes = this._panes.map(() => 1 / this._panes.length);
         }
     }
+
     class SplitHandle extends gn.ui.basic.Widget {
-        constructor( direction, size ) { // gn.ui.layout.direction
-            super( null, "div", "gn-split-handle" );
-            this._absolChild = new gn.ui.basic.Widget();
-            this.add(this._absolChild);
+        constructor(direction, size) {
+            super(null, "div", "gn-split-handle");
+            this._grip = new gn.ui.basic.Widget(null, "div", "gn-split-grip");
+            this.add(this._grip);
             this._direction = direction;
             this._before = null;
             this._after = null;
-            this._splitSize = null;
-            this._originalPosition = null;
-            this._handleSize = size;
-            this.setStyle("align-self", "stretch")
-            if( direction == gn.ui.layout.direction.Row ) {
-                this.setStyle("min-width", size + "px");
+            this._start = null;
+            this.setStyle("align-self", "stretch");
+            this.setStyle("flex", "0 0 " + size + "px");
+            if (direction === gn.ui.layout.direction.Row) {
                 this.addClass("horizontal");
-            }
-            else {
-                this.setStyle("min-height", size + "px");
+            } else {
                 this.addClass("vertical");
             }
-            this.addEventListener( "dragstart", this._onDragStart, this );
-            this.addEventListener( "drag", this._onDrag, this );
-            this.addEventListener( "dragend", this._onDragStop, this );
+            this.addEventListener("dragstart", this._onDragStart, this);
+            this.addEventListener("drag", this._onDrag, this);
+            this.addEventListener("dragend", this._onDragStop, this);
         }
-        set before( value ) {
+        set before(value) {
             this._before = value;
         }
         get before() {
             return this._before;
         }
-        set after( value ) {
+        set after(value) {
             this._after = value;
         }
         get after() {
             return this._after;
         }
-        _onDrag( e ){
-            // console.log( e.clientX, e.clientY )
-            if( e.clientX == 0 && e.clientY == 0 ) {
+        _onDragStart() {
+            if (!this._before || !this._after) {
                 return;
             }
-            if ( this._moving ) {
-                if ( this._direction == gn.ui.layout.direction.Column ) {
-                    var delta = e.clientY - this._originalPosition.y;
-                    var b = ( this._beforeSize.height + delta ) * 100 / this._splitSize.height;
-                    var a = ( this._afterSize.height - delta ) * 100 / this._splitSize.height;
-                    this._before.height = b + "%";
-                    this._after.height = a + "%";
-                }
-                else {
-                    var delta = e.clientX - this._originalPosition.x;
-                    var b = ( this._beforeSize.width + delta ) * 100 / this._splitSize.width;
-                    var a = ( this._afterSize.width - delta ) * 100 / this._splitSize.width;
-                    this._before.width = b + "%";
-                    this._after.width = a + "%";
-                }
-                return false;
+            const horizontal = this._direction === gn.ui.layout.direction.Row;
+            const b = horizontal ? this._before.width : this._before.height;
+            const a = horizontal ? this._after.width : this._after.height;
+            const growB = parseFloat(this._before.getStyle("flex-grow")) || 1;
+            const growA = parseFloat(this._after.getStyle("flex-grow")) || 1;
+            this._start = { b, a, growSum: growA + growB };
+            this.addClass("gn-active");
+        }
+        _onDrag(e) {
+            if (!this._start) {
+                return;
+            }
+            const horizontal = this._direction === gn.ui.layout.direction.Row;
+            const delta = horizontal ? e.deltaX : e.deltaY;
+            const total = this._start.a + this._start.b;
+            const min = (this.layoutParent && this.layoutParent.minPaneSize) || 30;
+            const nb = Math.max(min, Math.min(total - min, this._start.b + delta));
+            const growB = this._start.growSum * nb / total;
+            const growA = this._start.growSum - growB;
+            this._before.setStyle("flex-grow", growB);
+            this._after.setStyle("flex-grow", growA);
+            if (this.layoutParent) {
+                this.layoutParent.sendEvent("splitterMoved", this.layoutParent.sizes);
             }
         }
-        _onDragStart( e ) {
-            this._moving = true;
-            this._splitSize = this.layoutParent.size;
-            this._originalPosition = { x : e.clientX, y : e.clientY };
-            this._beforeSize = this._before.size;
-            this._afterSize = this._after.size;
-        }
-        _onDragStop( e ) {
-            this._moving = false;
-            this._splitSize = null;
-            this._originalPosition = null;
-            this._beforeSize = null;
-            this._afterSize = null;
+        _onDragStop() {
+            this._start = null;
+            this.removeClass("gn-active");
         }
     }
-    class ScrollCustom extends gn.ui.basic.Widget { 
-        constructor( content, classList ) {
-            super( null, null, classList );
-            this.addClass( "gn-scroll" )
+
+    /**
+     * Scroll container with custom scrollbars. Children are added to an inner body.
+     * - wheel, touch (kinetic) and scrollbar dragging
+     * - an inner scroll that is at its edge lets the outer one scroll
+     * - shift + wheel scrolls horizontally, and so does a plain wheel if there is only horizontal overflow
+     * Events: scrolled {x, y}
+     */
+    class ScrollCustom extends gn.ui.basic.Widget {
+        constructor(content, classList) {
+            super(null, null, classList);
+            this.addClass("gn-scroll");
+
+            this._x = 0;
+            this._y = 0;
+            this._speed = 1;
+            this._smoothAnim = null;
 
             this._body = content || new gn.ui.basic.Widget();
-            this._body.addClass( "body" );
-            super._addInternal( this._body );
+            this._body.addClass("body");
+            super._addInternal(this._body);
 
-            this._body.addEventListener( "scroll", this._onScroll, this );
+            this._hBar = new gn.ui.container.ScrollBar(this, gn.ui.layout.direction.Row);
+            this._vBar = new gn.ui.container.ScrollBar(this, gn.ui.layout.direction.Column);
+            super._addInternal(this._hBar);
+            super._addInternal(this._vBar);
 
-            this._speed = 0.2;
-
-            super._addInternal(new gn.ui.container.ScrollBar( this, gn.ui.layout.direction.Row ));
-            super._addInternal(new gn.ui.container.ScrollBar( this, gn.ui.layout.direction.Column ));
+            this.addEventListener("scroll", this._onScroll, this);
+            this.addEventListener("resize", this._onResize, this);
+            this._body.addEventListener("resize", this._onResize, this);
+            // the browser scrolls overflow: hidden elements itself when something inside gets focus
+            // (tab key, find in page); move that into our own offset
+            this._onNativeScroll = () => {
+                const el = this._element;
+                if (el.scrollTop || el.scrollLeft) {
+                    const dx = el.scrollLeft, dy = el.scrollTop;
+                    el.scrollTop = 0;
+                    el.scrollLeft = 0;
+                    this._apply(this._x + dx, this._y + dy);
+                }
+            };
+            this._element.addEventListener("scroll", this._onNativeScroll, { passive: true });
         }
-
+        _destructor() {
+            if (this._smoothAnim) {
+                cancelAnimationFrame(this._smoothAnim);
+            }
+        }
         get body() {
             return this._body;
         }
-
-        _addInternal( child, where, refChild ) {
-            this._body._addInternal( child, where, refChild );
+        /** body takes the width of the scroll, only vertical scrolling */
+        set fitWidth(value) {
+            this.toggleClass("gn-scroll-fit-width", !!value);
+            this._onResize();
         }
-
-        remove( child ) {
-            this._body.remove( child );
+        get fitWidth() {
+            return this.hasClass("gn-scroll-fit-width");
         }
-
-        _getClampedOffsets(y, x) {
-            const maxScrollTop = Math.max(0, this._body.element.scrollHeight - this.element.clientHeight);
-            const maxScrollLeft = Math.max(0, this._body.element.scrollWidth - this.element.clientWidth);
-
+        set speed(value) {
+            this._speed = value;
+        }
+        get speed() {
+            return this._speed;
+        }
+        get scrollX() {
+            return this._x;
+        }
+        get scrollY() {
+            return this._y;
+        }
+        get children() {
+            return this._body.children;
+        }
+        get childCount() {
+            return this._body.childCount;
+        }
+        indexOf(child) {
+            return this._body.indexOf(child);
+        }
+        _addInternal(child, where, refChild) {
+            this._body._addInternal(child, where, refChild);
+        }
+        addFirst(child) {
+            return this._body.addFirst(child);
+        }
+        addAt(child, index) {
+            return this._body.addAt(child, index);
+        }
+        remove(child) {
+            if (child === this._body || child === this._hBar || child === this._vBar) {
+                super.remove(child);
+                return;
+            }
+            this._body.remove(child);
+        }
+        removeAll(dispose = false) {
+            this._body.removeAll(dispose);
+        }
+        get maxScroll() {
             return {
-                y: Math.max(0, Math.min(maxScrollTop, y)),
-                x: Math.max(0, Math.min(maxScrollLeft, x))
+                x: Math.max(0, this._body.element.scrollWidth - this.element.clientWidth),
+                y: Math.max(0, this._body.element.scrollHeight - this.element.clientHeight),
             };
         }
-
-        scrollTo(x, y) {
-            const currentY = -parseFloat(this._body.element.style.top || 0);
-            const currentX = -parseFloat(this._body.element.style.left || 0);
-            
-            y = (y === null || typeof y === 'undefined') ? currentY : y;
-            x = (x === null || typeof x === 'undefined') ? currentX : x;
-
-            const clamped = this._getClampedOffsets(y, x);
-
-            this._body.element.style.top = (-clamped.y) + "px";     //TODO move from top and left to transform: translate3d(x, y, 0) becouse it is apparently smother (runs on compositor thread(GPU))
-            this._body.element.style.left = (-clamped.x) + "px";
-
-            this.sendEvent("scrolled");
+        _getClampedOffsets(y, x) {
+            const max = this.maxScroll;
+            return {
+                y: Math.max(0, Math.min(max.y, y)),
+                x: Math.max(0, Math.min(max.x, x)),
+            };
         }
-
-        scrollBy(x, y) {
-            const currentY = -parseFloat(this._body.element.style.top || 0);
-            const currentX = -parseFloat(this._body.element.style.left || 0);
-
-            const targetY = currentY + (y || 0);
-            const targetX = currentX + (x || 0);
-
-            this.scrollTo(targetX, targetY);
+        _apply(x, y) {
+            const c = this._getClampedOffsets(y, x);
+            const changed = c.x !== this._x || c.y !== this._y;
+            this._x = c.x;
+            this._y = c.y;
+            this._body.element.style.transform = `translate3d(${-this._x}px, ${-this._y}px, 0)`;
+            if (changed) {
+                this._hBar.update();
+                this._vBar.update();
+                this.sendEvent("scrolled", { x: this._x, y: this._y });
+            }
+            return changed;
         }
-
-        _onScroll(e) {  
-            // this.scrollBy(this._speed * e.deltaY, this._speed * e.deltaX);
-            const power = 1.2;
-            const dynamicY = Math.pow(Math.abs(e.deltaY), power) * Math.sign(e.deltaY);
-            const dynamicX = Math.pow(Math.abs(e.deltaX), power) * Math.sign(e.deltaX);
-
-            this.scrollBy(this._speed * dynamicX, this._speed * dynamicY); 
+        scrollTo(x, y, smooth = false) {
+            x = gn.lang.Var.isNull(x) ? this._x : x;
+            y = gn.lang.Var.isNull(y) ? this._y : y;
+            if (this._smoothAnim) {
+                cancelAnimationFrame(this._smoothAnim);
+                this._smoothAnim = null;
+            }
+            if (!smooth || gn.ui.anim.Animation.reducedMotion) {
+                return this._apply(x, y);
+            }
+            const target = this._getClampedOffsets(y, x);
+            const sx = this._x, sy = this._y;
+            const start = performance.now();
+            const dur = 250;
+            const step = (now) => {
+                const t = Math.min(1, (now - start) / dur);
+                const k = 1 - Math.pow(1 - t, 3);
+                this._apply(sx + (target.x - sx) * k, sy + (target.y - sy) * k);
+                this._smoothAnim = t < 1 && !this.disposed ? requestAnimationFrame(step) : null;
+            };
+            this._smoothAnim = requestAnimationFrame(step);
+            return true;
+        }
+        scrollBy(x, y, smooth = false) {
+            return this.scrollTo(this._x + (x || 0), this._y + (y || 0), smooth);
+        }
+        /** scrolls so that widget (a child somewhere in the body) is visible */
+        scrollIntoView(widget, smooth = true) {
+            if (!(widget instanceof gn.ui.basic.Widget)) {
+                return super.scrollIntoView(widget);
+            }
+            const body = this._body.rect;
+            const r = widget.rect;
+            const top = r.top - body.top;
+            const left = r.left - body.left;
+            const vw = this.element.clientWidth;
+            const vh = this.element.clientHeight;
+            let x = this._x, y = this._y;
+            if (top < y) {
+                y = top;
+            } else if (top + r.height > y + vh) {
+                y = top + r.height - vh;
+            }
+            if (left < x) {
+                x = left;
+            } else if (left + r.width > x + vw) {
+                x = left + r.width - vw;
+            }
+            this.scrollTo(x, y, smooth);
+        }
+        _onResize() {
+            this._apply(this._x, this._y);
+            this._hBar.update();
+            this._vBar.update();
+        }
+        _onScroll(e) {
+            let dx = (e.deltaX || 0) * this._speed;
+            let dy = (e.deltaY || 0) * this._speed;
+            const max = this.maxScroll;
+            if (!e.touch && (e.shiftKey || (max.y === 0 && max.x > 0)) && dx === 0) {
+                dx = dy;
+                dy = 0;
+            }
+            if (this._smoothAnim) {
+                cancelAnimationFrame(this._smoothAnim);
+                this._smoothAnim = null;
+            }
+            if (this._apply(this._x + dx, this._y + dy)) {
+                e.stopPropagation();
+                e.preventDefault();
+            }
         }
     }
+
     class ScrollBar extends gn.ui.basic.Widget {
-        constructor( scroll, orientation, classList ) {
-            super( null, "div", classList );
-            this.addClass( "gn-scrollbar" );
+        constructor(scroll, orientation, classList) {
+            super(null, "div", classList);
+            this.addClass("gn-scrollbar");
             this._orientation = orientation;
             this._scroll = scroll;
-            this._wheelScrollSpeed = 0.1;
-
-            this._thumb = new gn.ui.basic.Widget( null, "div", "thumb" );
-
-            if( gn.ui.layout.direction.Row == orientation ) {
-                this.addClass( "horizontal" );
-                this._thumb.setStyle("width", "100px");
-                this._thumb.setStyle("height", "100%");
-            }
-            else {
-                this.addClass( "vertical" );
-                this._thumb.setStyle("height", "100px");
-                this._thumb.setStyle("width", "100%");
-            }
-
-            this.addEventListener( "scroll", this._onTumbScrolled, this );
-            this._thumb.addEventListener( "dragstart", this._onDragStart, this );
-            this._thumb.addEventListener( "drag", this._onDrag, this );
-            this._thumb.addEventListener( "dragend", this._onDragStop, this );
+            this._thumb = new gn.ui.basic.Widget(null, "div", "thumb");
+            this.addClass(orientation === gn.ui.layout.direction.Row ? "horizontal" : "vertical");
+            this._thumb.addEventListener("dragstart", this._onDragStart, this);
+            this._thumb.addEventListener("drag", this._onDrag, this);
+            this._thumb.addEventListener("dragend", this._onDragStop, this);
+            this.addEventListener("pointerdown", this._onTrackDown, this);
             this.add(this._thumb);
-
-            this._scroll.addEventListener( "scrolled", this._updatePositionOfThumb, this );
-
-            gn.event.Timer.singleShot( this, () => {
-                this._updateLengthOfThumb();
-            });
-            gn.app.App.instance().addEventListener("resize", () => {
-                this._updateLengthOfThumb();
-                this._updatePositionOfThumb();
-            }, this);
+            this.exclude();
         }
-
-        _updateLengthOfThumb() {
-            if( gn.ui.layout.direction.Row == this._orientation ) {
-                let width = this.width;
-                let contentWidth = this._scroll.body.width;
-                let thumbWidth = Math.max( 20, width * width / contentWidth );
-                this._thumb.setStyle("width", thumbWidth + "px");
-                if(thumbWidth >= width) {
-                    this.exclude();
-                }
-                else {
-                    this.show();
-                }
-            }
-            else {
-                let height = this.height;
-                let contentHeight = this._scroll.body.height;
-                let thumbHeight = Math.max( 20, height * height / contentHeight );
-                this._thumb.setStyle("height", thumbHeight + "px");
-                if(thumbHeight >= height) {
-                    this.exclude();
-                }
-                else {
-                    this.show();
-                }
-            }
+        get horizontal() {
+            return this._orientation === gn.ui.layout.direction.Row;
         }
-
-        _updatePositionOfThumb() {
-            if( gn.ui.layout.direction.Row == this._orientation ) {
-                let scrollLeft = -parseFloat(this._scroll.body.element.style.left || 0);
-                let contentWidth = this._scroll.body.width;
-                let thumbLeft = scrollLeft * this.width / contentWidth;
-                this._thumb.setStyle("left", thumbLeft + "px");
-            }
-            else {
-                let scrollTop = -parseFloat(this._scroll.body.element.style.top || 0);
-                let contentHeight = this._scroll.body.height;
-                let thumbTop = scrollTop * this.height / contentHeight;
-                this._thumb.setStyle("top", thumbTop + "px");
-            }
-        }
-
-        _onDrag( e ) {
-            console.log( e.clientX, e.clientY )
-            if( e.clientX == 0 && e.clientY == 0 ) {
+        update() {
+            const s = this._scroll;
+            const view = this.horizontal ? s.element.clientWidth : s.element.clientHeight;
+            const content = this.horizontal ? s.body.element.scrollWidth : s.body.element.scrollHeight;
+            if (!view || content <= view + 1) {
+                this.exclude();
                 return;
             }
-            if ( this._moving ) {
-                if ( this._orientation == gn.ui.layout.direction.Column ) {
-                    var delta = e.clientY - this._originalPosition.y;
-                    this._scroll.scrollBy( 0, delta * this._scroll.body.height / this.height );
-                }
-                else {
-                    var delta = e.clientX - this._originalPosition.x;
-                    this._scroll.scrollBy( delta * this._scroll.body.width / this.width, 0 );
-                }
-                this._originalPosition = { x : e.clientX, y : e.clientY };
-                console.log("orig", this._originalPosition )
-                return false;
+            this.show();
+            const track = this.horizontal ? this.element.clientWidth : this.element.clientHeight;
+            const thumb = Math.max(24, track * view / content);
+            const max = content - view;
+            const pos = max > 0 ? (track - thumb) * ((this.horizontal ? s.scrollX : s.scrollY) / max) : 0;
+            if (this.horizontal) {
+                this._thumb.setStyles({ width: thumb + "px", transform: `translateX(${pos}px)` });
+            } else {
+                this._thumb.setStyles({ height: thumb + "px", transform: `translateY(${pos}px)` });
+            }
+            this._ratio = max / Math.max(1, track - thumb);
+        }
+        _updateLengthOfThumb() {
+            this.update();
+        }
+        _updatePositionOfThumb() {
+            this.update();
+        }
+        _onDragStart() {
+            this._startScroll = this.horizontal ? this._scroll.scrollX : this._scroll.scrollY;
+            this.addClass("gn-active");
+        }
+        _onDrag(e) {
+            const delta = (this.horizontal ? e.deltaX : e.deltaY) * (this._ratio || 1);
+            if (this.horizontal) {
+                this._scroll.scrollTo(this._startScroll + delta, null);
+            } else {
+                this._scroll.scrollTo(null, this._startScroll + delta);
             }
         }
-        _onDragStart( e ){
-            this._moving = true;
-            this._originalPosition = { x : e.clientX, y : e.clientY };
+        _onDragStop() {
+            this.removeClass("gn-active");
         }
-        _onDragStop( e ) {
-            this._moving = false;
-            this._originalPosition = null;
-        }
-        _onTumbScrolled( e ) {
-            console.log(e)
-            if ( this._orientation == gn.ui.layout.direction.Column ) {
-                var delta = e.deltaY * this._wheelScrollSpeed;
-                this._scroll.scrollBy( 0, delta * this._scroll.body.height / this.height );
+        _onTrackDown(e) {
+            if (e.target !== this) {
+                return; // on thumb
             }
-            else {
-                var delta = e.deltaX * this._wheelScrollSpeed;
-                this._scroll.scrollBy( delta * this._scroll.body.width / this.width, 0 );
-            }
+            const thumb = this._thumb.rect;
+            const page = this.horizontal ? this._scroll.element.clientWidth : this._scroll.element.clientHeight;
+            const before = this.horizontal ? e.clientX < thumb.left : e.clientY < thumb.top;
+            const d = (before ? -1 : 1) * page * 0.9;
+            this.horizontal ? this._scroll.scrollBy(d, 0, true) : this._scroll.scrollBy(0, d, true);
         }
     }
-    class ScrollSys extends gn.ui.basic.Widget { 
-        constructor( content, classList ) {
-            super( null, null, classList );
-            this.addClass( "gn-scroll-sys" )
 
+    /** Scroll container that uses the native browser scrolling. Events: scrolled {x, y} */
+    class ScrollSys extends gn.ui.basic.Widget {
+        constructor(content, classList) {
+            super(null, null, classList);
+            this.addClass("gn-scroll-sys");
             this._body = content || new gn.ui.basic.Widget();
-            this._body.addClass( "body" );
-            super._addInternal( this._body );
-
-            this._speed = 0.2;
+            this._body.addClass("body");
+            super._addInternal(this._body);
+            this._onNativeScroll = () => this.sendEvent("scrolled", { x: this._element.scrollLeft, y: this._element.scrollTop });
+            this._element.addEventListener("scroll", this._onNativeScroll, { passive: true });
         }
-
         get body() {
             return this._body;
         }
-
-        _addInternal( child, where, refChild ) {
-            this._body._addInternal( child, where, refChild );
+        get children() {
+            return this._body.children;
         }
-
-        remove( child ) {
-            this._body.remove( child );
+        get scrollX() {
+            return this._element.scrollLeft;
         }
-
-        scrollTo(x, y) {
-            this.element.scrollTo(x, y);
+        get scrollY() {
+            return this._element.scrollTop;
         }
-
-        scrollBy(x, y) {
-            this.element.scrollBy(x, y);
+        _addInternal(child, where, refChild) {
+            this._body._addInternal(child, where, refChild);
+        }
+        addFirst(child) {
+            return this._body.addFirst(child);
+        }
+        remove(child) {
+            if (child === this._body) {
+                super.remove(child);
+                return;
+            }
+            this._body.remove(child);
+        }
+        removeAll(dispose = false) {
+            this._body.removeAll(dispose);
+        }
+        scrollTo(x, y, smooth = false) {
+            this.element.scrollTo({ left: x ?? this.scrollX, top: y ?? this.scrollY, behavior: smooth ? "smooth" : "auto" });
+        }
+        scrollBy(x, y, smooth = false) {
+            this.element.scrollBy({ left: x || 0, top: y || 0, behavior: smooth ? "smooth" : "auto" });
+        }
+        scrollIntoView(widget) {
+            if (widget instanceof gn.ui.basic.Widget) {
+                widget.element.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+            } else {
+                super.scrollIntoView(widget);
+            }
         }
     }
     class Scroll extends gn.ui.container.ScrollCustom {

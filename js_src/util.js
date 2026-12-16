@@ -3,7 +3,7 @@ namespace gn.util{
         static _boundingClientRect(element) {
             let el = element
             if (el instanceof gn.ui.basic.Widget) {
-                el = element.el;
+                el = element.element;
             }
             if (el instanceof HTMLElement) {
                 let rect = el.getBoundingClientRect();
@@ -15,7 +15,7 @@ namespace gn.util{
         static _outerBoundingClientRect(element){
             let el = element
             if (el instanceof gn.ui.basic.Widget) {
-                el = element.el;
+                el = element.element;
             }
             let rect = gn.util.Geometry._boundingClientRect(el);
             let cs = window.getComputedStyle(el);
@@ -60,6 +60,68 @@ namespace gn.util{
                     return v.toString(16);
                 });
             }
+        }
+    }
+    class Function {
+        /**
+         * Returns a function that calls fn only after it was not called for `wait` ms.
+         * The returned function has cancel() and flush().
+         */
+        static debounce(fn, wait = 200, context = null) {
+            let timer = null;
+            let lastArgs = null;
+            const debounced = function (...args) {
+                lastArgs = args;
+                const ctx = context || this;
+                if (timer) {
+                    clearTimeout(timer);
+                }
+                timer = setTimeout(() => {
+                    timer = null;
+                    if (ctx && ctx.disposed) {
+                        return;
+                    }
+                    fn.apply(ctx, lastArgs);
+                }, wait);
+            };
+            debounced.cancel = () => {
+                if (timer) {
+                    clearTimeout(timer);
+                }
+                timer = null;
+            };
+            debounced.flush = () => {
+                if (timer) {
+                    clearTimeout(timer);
+                    timer = null;
+                    fn.apply(context, lastArgs || []);
+                }
+            };
+            return debounced;
+        }
+        /** Calls fn at most once every `wait` ms (first and last call are executed) */
+        static throttle(fn, wait = 100, context = null) {
+            let last = 0;
+            let timer = null;
+            let lastArgs = null;
+            return function (...args) {
+                const ctx = context || this;
+                const now = Date.now();
+                lastArgs = args;
+                const remaining = wait - (now - last);
+                if (remaining <= 0) {
+                    last = now;
+                    fn.apply(ctx, args);
+                } else if (!timer) {
+                    timer = setTimeout(() => {
+                        timer = null;
+                        last = Date.now();
+                        if (!(ctx && ctx.disposed)) {
+                            fn.apply(ctx, lastArgs);
+                        }
+                    }, remaining);
+                }
+            };
         }
     }
 }

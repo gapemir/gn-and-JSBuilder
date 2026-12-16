@@ -26,28 +26,45 @@ namespace gn.helper {
             return this._filechunks.length;
         }
         addField( key, value ) {
-            this._formData.append( key, value );
+            this._formData.set( key, gn.lang.Var.isNull(value) ? "" : value );
+        }
+        /** progress of a chunked upload 0..1 */
+        get progress() {
+            if (this._done) {
+                return 1;
+            }
+            return this._filechunks.length ? this._currentChunkIndex / this._filechunks.length : 0;
         }
         clearFiles() {
             this._formData.delete( "file" );
             this._formData.delete( "fp" );
             this._formData.delete( "tp" );
         }
-        addFile( file ) {
+        /**
+         * @param {File} file
+         * @param {String} name optional name to store the file under (sent as field "fileName")
+         */
+        addFile( file, name ) {
+            if (name) {
+                this._formData.set("fileName", name);
+            }
             let sizeToSplit = 0;
             if( file.size > gn.helper.FormDataFileUpload.maxFileSize ){
                 sizeToSplit = gn.helper.FormDataFileUpload.maxFileSize;
             }
             if( file.size + this._size() + 630 > gn.helper.FormDataFileUpload.maxPostSize ) { // 630 is cca size for fpX and tpX and fileX
                 let newFileToSplit = gn.helper.FormDataFileUpload.maxPostSize - this._size() - 630;
-                sizeToSplit = Math.min( sizeToSplit, newFileToSplit );
+                sizeToSplit = sizeToSplit ? Math.min( sizeToSplit, newFileToSplit ) : newFileToSplit;
             }
             if( !sizeToSplit ) { // send only one file
+                this._filechunks = [];
+                this._done = true;
                 this._formData.append( "file", file );
                 this.sendEvent( "send", this._formData );
             }
             else {
                 this._filechunks = this._splitFile( file, sizeToSplit );
+                this._currentChunkIndex = 0;
                 this._done = false;
                 this.sendChunk();
             }
@@ -59,11 +76,12 @@ namespace gn.helper {
             this._formData.append( "file", this._filechunks[ this._currentChunkIndex ] );
             this._formData.append( "fp", ++this._currentChunkIndex );
             this._formData.append( "tp", this._filechunks.length );
-            this.sendEvent( "send", this._formData );
-            this.clearFiles();
             if( this._currentChunkIndex == this._filechunks.length ) {
                 this._done = true;
             }
+            // listeners must read/send formData synchronously, it is cleared for the next chunk afterwards
+            this.sendEvent( "send", this._formData );
+            this.clearFiles();
         }
         _size() {
             let total = 0;

@@ -1,8 +1,8 @@
 {
-    "locale" : "de",
-    "n-plurals" : 2,
-    "plural" : "return n == 1 ? 0 : 1;",
-    "tr" :{
+    "locale": "de",
+    "n-plurals": 2,
+    "plural": "return n == 1 ? 0 : 1;",
+    "tr": {
         "BACK": "Zurück",
         "FORWARD": "Vorwärts",
         "CANCEL": "Abbrechen",
@@ -19,12 +19,40 @@
         "SUCCESS": "Erfolg",
         "LOGIN": "Anmelden",
         "LOGOUT": "Logout",
-
         "PODFOLIO": "Podfolio",
-        "YOUR_PERSONAL_PASTEBIN" : "Dein persönlicher Pastebin",
-
-        "DOWNLOAD" : "Herunterladen",
-
-        "TEST_%1": ["EIN_%1_TEST", "ZWEI_%1_TESTEN"]
+        "YOUR_PERSONAL_PASTEBIN": "Dein persönlicher Pastebin",
+        "DOWNLOAD": "Herunterladen",
+        "TEST_%1": [
+            "EIN_%1_TEST",
+            "ZWEI_%1_TESTEN"
+        ],
+        "OK": "OK",
+        "CLOSE": "Schließen",
+        "CLEAR": "Leeren",
+        "HOME": "Start",
+        "UP": "Hoch",
+        "NO_ITEMS": "Noch nichts hier",
+        "NO_RESULTS": "Keine Ergebnisse",
+        "NO_RESULTS_FOR_%1": "Keine Ergebnisse für „%1“",
+        "%1_RESULTS": [
+            "%1 Ergebnis",
+            "%1 Ergebnisse"
+        ],
+        "EMPTY_FOLDER": "Dieser Ordner ist leer",
+        "SORT": "Sortieren",
+        "NAME_A_Z": "Name A-Z",
+        "NAME_Z_A": "Name Z-A",
+        "NEWEST_FIRST": "Neueste zuerst",
+        "OLDEST_FIRST": "Älteste zuerst",
+        "MAXIMIZE": "Maximieren",
+        "FIELD_REQUIRED": "Pflichtfeld",
+        "INVALID_EMAIL": "Ungültige E-Mail-Adresse",
+        "MIN_LENGTH_%1": "Mindestens %1 Zeichen",
+        "MAX_LENGTH_%1": "Höchstens %1 Zeichen",
+        "INVALID_VALUE": "Ungültiger Wert",
+        "VALUES_DO_NOT_MATCH": "Werte stimmen nicht überein",
+        "UPLOAD": "Hochladen",
+        "SELECT_FILE": "Datei wählen",
+        "%1_SHOULD_NOT_BE_EMPTY": "%1 darf nicht leer sein"
     }
 }

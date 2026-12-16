@@ -1,4 +1,10 @@
 namespace gn.model {
+    /**
+     * Interface of tree models used by gn.ui.list.List, gn.ui.tile.TileContainer and gn.ui.control.Breadcrumb.
+     * Items are plain objects identified by their key (default "id"). null is the root.
+     * Events: dataSet, reset, dataAdded (id), dataChanged ({index, key, value}), beforeDataRemoved (id),
+     *         dataRemoved (id), dataMoved ({index, oldParent, newParent}), decorationChanged (filter/sort changed)
+     */
     class AbstractTreeModel extends gn.core.Object {
         set key(value) {
             throw new TypeError("Abstract AbstractTreeModel::key");
@@ -6,443 +12,728 @@ namespace gn.model {
         set subKey(value) {
             throw new TypeError("Abstract AbstractTreeModel::subKey");
         }
-        rowCount( row = null ){
+        rowCount(parent = null) {
             throw new TypeError("Abstract AbstractTreeModel::rowCount");
         }
-        index( row, parent = null ) {
+        index(row, parent = null) {
             throw new TypeError("Abstract AbstractTreeModel::index");
         }
-        setDataFromFlat( data, parentKey ) {
-            throw new TypeError("Abstract AbstractTreeModel::rowCount");
+        setDataFromFlat(data, parentKey) {
+            throw new TypeError("Abstract AbstractTreeModel::setDataFromFlat");
         }
-        setData( data ) { // param array
-            throw new TypeError("Abstract AbstractTreeModel::rowCount");
+        setData(data) {
+            throw new TypeError("Abstract AbstractTreeModel::setData");
         }
-        insertRow( obj, row = this.rowCount(), parent = null ) {
-            throw new TypeError("Abstract AbstractTreeModel::rowCount");
+        insertRow(obj, row, parent = null) {
+            throw new TypeError("Abstract AbstractTreeModel::insertRow");
         }
-        changeData( index, key, value ){
-            throw new TypeError("Abstract AbstractTreeModel::rowCount");
+        changeData(index, key, value) {
+            throw new TypeError("Abstract AbstractTreeModel::changeData");
         }
-        moveRow(){
-            throw new TypeError("Abstract AbstractTreeModel::rowCount");
+        moveRow(index, newParent, row) {
+            throw new TypeError("Abstract AbstractTreeModel::moveRow");
         }
-        removeData( index ) {
-            throw new TypeError("Abstract AbstractTreeModel::rowCount");
+        removeData(index) {
+            throw new TypeError("Abstract AbstractTreeModel::removeData");
         }
         data(index, role = gn.model.Model.DataType.display) {
-            throw new TypeError("Abstract AbstractTreeModel::rowCount");
+            throw new TypeError("Abstract AbstractTreeModel::data");
         }
         reset() {
-            throw new TypeError("Abstract AbstractTreeModel::rowCount");
+            throw new TypeError("Abstract AbstractTreeModel::reset");
         }
-        parent( index ) {
-            throw new TypeError("Abstract AbstractTreeModel::rowCount");
+        parent(index) {
+            throw new TypeError("Abstract AbstractTreeModel::parent");
         }
-        children( index ) {
-            throw new TypeError("Abstract AbstractTreeModel::rowCount");
+        children(index) {
+            throw new TypeError("Abstract AbstractTreeModel::children");
+        }
+        has(index) {
+            throw new TypeError("Abstract AbstractTreeModel::has");
+        }
+        /** list of ancestors from the root to index (index included) */
+        path(index) {
+            const out = [];
+            let cur = index;
+            const seen = new Set();
+            while (cur !== null && cur !== undefined && this.has(cur) && !seen.has(cur)) {
+                seen.add(cur);
+                out.unshift(cur);
+                cur = this.parent(cur);
+            }
+            return out;
+        }
+        /** all indexes under parent (depth first) */
+        descendants(parent = null) {
+            const out = [];
+            const walk = (p) => {
+                const n = this.rowCount(p);
+                for (let i = 0; i < n; i++) {
+                    const idx = this.index(i, p);
+                    out.push(idx);
+                    if (this.data(idx, gn.model.Model.DataType.type) === gn.model.Model.Type.group) {
+                        walk(idx);
+                    }
+                }
+            };
+            walk(parent);
+            return out;
         }
     }
+
     class TreeModel extends gn.model.AbstractTreeModel {
         constructor(autoIndex = false) {
             super();
-            this._data = {}; // index -> value
-            this._mapData = { null : [] }; // parent mappings
-            this._key = "id"
+            this._key = "id";
             this._subKey = "subitems";
             this._autoIndex = autoIndex;
+            this._reset();
         }
         set key(value) {
             this._key = value;
         }
-        set subKey( value ){
+        get key() {
+            return this._key;
+        }
+        set subKey(value) {
             this._subKey = value;
         }
-        rowCount( row = null ){
-            return this._mapData[ row ]?.length || 0;
+        get subKey() {
+            return this._subKey;
         }
-        index( row, parent = null ) {
-            if( row >= 0 && row < this.rowCount( parent ) ) {
-                return this._mapData[ parent ][ row ];
+        get count() {
+            return this._data.size;
+        }
+        has(index) {
+            return this._data.has(index);
+        }
+        rowCount(parent = null) {
+            const c = this._children.get(gn.lang.Var.isNull(parent) ? null : parent);
+            return c ? c.length : 0;
+        }
+        index(row, parent = null) {
+            const c = this._children.get(gn.lang.Var.isNull(parent) ? null : parent);
+            if (c && row >= 0 && row < c.length) {
+                return c[row];
             }
             return null;
         }
-        setDataFromFlat( data, parentKey ) {
-            let copy = [...data];
+        rowOf(index) {
+            const c = this._children.get(this.parent(index));
+            return c ? c.indexOf(index) : -1;
+        }
+        /**
+         * @param {Array} data flat list of objects
+         * @param {String} parentKey property holding the key of the parent (null/missing/unknown = root)
+         */
+        setDataFromFlat(data, parentKey) {
             this._reset();
-            let removedData = {};
-            for( let i = 0; i < copy.length; i++ ) {
-                if( copy[i][parentKey] ) {
-                    let item = copy.find( el => el[this._key] == copy[i][parentKey] );
-                    if( item ) {
-                        if( gn.lang.Var.isNull( item.subitems ) ) {
-                            item.subitems = [];
-                        }
-                        item.subitems.push( copy[i] );
-                        data.splice( data.indexOf( copy[ i ] ), 1 );
-                    }
+            const items = Array.from(data || []);
+            for (const obj of items) {
+                this._checkIndex(obj);
+                this._data.set(obj[this._key], obj);
+                if (gn.lang.Var.isArray(obj[this._subKey]) || obj.type === gn.model.Model.Type.group) {
+                    this._children.set(obj[this._key], []);
                 }
             }
-            this._setData( data );
-            this.sendEvent('dataSet');
+            for (const obj of items) {
+                const id = obj[this._key];
+                let parent = obj[parentKey];
+                if (gn.lang.Var.isNull(parent) || parent === "" || !this._data.has(parent) || parent === id) {
+                    parent = null;
+                }
+                if (!this._children.has(parent)) {
+                    this._children.set(parent, []);
+                }
+                this._children.get(parent).push(id);
+                this._parent.set(id, parent);
+            }
+            this.sendEvent("dataSet");
         }
-        setData( data ) { // param array
+        setData(data) {
             this._reset();
-            this._setData( data );
-            this.sendEvent('dataSet');
+            this._setData(data, null);
+            this.sendEvent("dataSet");
         }
-        _setData(data, parent = null) {
-            if(gn.lang.Var.isArray(data)) {
-                data.forEach( obj => {
-                    this._checkIndex( obj );
-                    this._data[ obj[ this._key ] ] = obj;
-                    this._mapData[ parent ].push( obj[ this._key ] );
-                    if( obj[ this._subKey ] ) {
-                        this._ensureChildMapping( obj[ this._key ] );
-                        this._setData( obj[ this._subKey ], obj[ this._key ] );
-                    }
-                });
+        _setData(data, parent) {
+            if (!gn.lang.Var.isArray(data)) {
+                return;
+            }
+            this._ensureChildMapping(parent);
+            for (const obj of data) {
+                this._checkIndex(obj);
+                const id = obj[this._key];
+                this._data.set(id, obj);
+                this._children.get(parent).push(id);
+                this._parent.set(id, parent);
+                if (gn.lang.Var.isArray(obj[this._subKey]) || obj.type === gn.model.Model.Type.group) {
+                    this._ensureChildMapping(id);
+                    this._setData(obj[this._subKey], id);
+                }
             }
         }
-        insertRow( obj, row = this.rowCount(), parent = null ) {
-            if ( gn.lang.Var.isNull( obj ) ) {
-                throw new Error('Data cannot be null');
+        insertRow(obj, row, parent = null) {
+            if (gn.lang.Var.isNull(obj)) {
+                throw new Error("Data cannot be null");
             }
-            if( row < 0 || row > this.rowCount() ){
-                row = this.rowCount()
+            parent = gn.lang.Var.isNull(parent) || parent === "" ? null : parent;
+            if (parent !== null && !this._data.has(parent)) {
+                throw new Error("Parent " + parent + " does not exist");
             }
-            this._checkIndex( obj );
-            //this.sendEvent('beforeDataAdded');
-            this._data[ obj[ this._key ] ] = obj;
-            this._ensureChildMapping( parent );
-            this._mapData[ parent ].splice( row, 0, obj[ this._key ] );
-            if( obj[ this._subKey ] ) {
-                this._ensureChildMapping( obj[ this._key ] )
-                this._setData( obj[ this._subKey ], obj[ this._key ] );
+            this._checkIndex(obj);
+            this._ensureChildMapping(parent);
+            const list = this._children.get(parent);
+            if (gn.lang.Var.isNull(row) || row < 0 || row > list.length) {
+                row = list.length;
             }
-            this.sendEvent('dataAdded', obj[ this._key ]);
+            const id = obj[this._key];
+            this._data.set(id, obj);
+            list.splice(row, 0, id);
+            this._parent.set(id, parent);
+            if (gn.lang.Var.isArray(obj[this._subKey]) || obj.type === gn.model.Model.Type.group) {
+                this._ensureChildMapping(id);
+                const sub = obj[this._subKey];
+                if (gn.lang.Var.isArray(sub) && sub.length) {
+                    this._setData(sub, id);
+                }
+            }
+            this.sendEvent("dataAdded", id);
+            return id;
         }
-        changeData( index, key, value ){
-            if ( gn.lang.Var.isNull( index ) ) {
+        changeData(index, key, value) {
+            if (gn.lang.Var.isNull(index)) {
                 throw new Error("Data identifier cannot be null");
             }
-            if( gn.lang.Var.isNull( this._data[ index ] ) ){
+            if (!this._data.has(index)) {
                 throw new Error("Data with this id doesn't exist");
             }
-            this._data[ index ][ key ] = value;
-            this.sendEvent("dataChanged", { index: index, key: key } )
+            this._data.get(index)[key] = value;
+            this.sendEvent("dataChanged", { index, key, value });
         }
-        moveRow(){
-            throw new TypeError("not implemented yet")
-        }
-        removeData( index ) {
-            if ( gn.lang.Var.isNull( index ) ) {
-                throw new Error('Data item does not have identifier');
+        /** moves index under newParent at position row (end if omitted) */
+        moveRow(index, newParent = null, row = null) {
+            if (!this._data.has(index)) {
+                throw new Error("Data with this id doesn't exist");
             }
-            this.sendEvent( "beforeDataRemoved", index );
-            this._removeData( index, this.parent( index ) );
-            this.sendEvent( "dataRemoved", index );
-        }
-        _removeData( index, parent = undefined ){
-            delete this._data[ index ];
-            if( parent !== undefined ) {
-                this._mapData[ parent ] = this._mapData[ parent ].filter( i => i != index );
+            newParent = gn.lang.Var.isNull(newParent) ? null : newParent;
+            for (let p = newParent; p !== null; p = this._parent.get(p)) {
+                if (p === index) {
+                    throw new Error("Cannot move an item into itself");
+                }
             }
-            this._mapData[ index ]?.forEach( idx => this._removeData( idx ) );
-            delete this._mapData[ index ];
+            const oldParent = this._parent.get(index);
+            gn.lang.Array.remove(this._children.get(oldParent), index);
+            this._ensureChildMapping(newParent);
+            const list = this._children.get(newParent);
+            if (gn.lang.Var.isNull(row) || row < 0 || row > list.length) {
+                row = list.length;
+            }
+            list.splice(row, 0, index);
+            this._parent.set(index, newParent);
+            this.sendEvent("dataMoved", { index, oldParent, newParent });
         }
-        
+        removeData(index) {
+            if (gn.lang.Var.isNull(index) || !this._data.has(index)) {
+                throw new Error("Data item does not exist");
+            }
+            this.sendEvent("beforeDataRemoved", index);
+            const parent = this._parent.get(index);
+            const list = this._children.get(parent);
+            if (list) {
+                gn.lang.Array.remove(list, index);
+            }
+            this._removeData(index);
+            this.sendEvent("dataRemoved", index);
+        }
+        _removeData(index) {
+            const children = this._children.get(index);
+            if (children) {
+                for (const c of children.slice()) {
+                    this._removeData(c);
+                }
+            }
+            this._children.delete(index);
+            this._parent.delete(index);
+            this._data.delete(index);
+        }
         data(index, role = gn.model.Model.DataType.display) {
-            if ( gn.lang.Var.isNull( index ) ) {
-                throw new Error('Data identifier cannot be null');
+            if (gn.lang.Var.isNull(index)) {
+                throw new Error("Data identifier cannot be null");
             }
-            let ret = this._data[ index ];
-            switch ( role ) {
+            const obj = this._data.get(index);
+            if (obj === undefined) {
+                return null;
+            }
+            switch (role) {
                 case gn.model.Model.DataType.display:
-                    ret = ret[ "display" ] || ret[ this._key ];
-                    break;
+                    return gn.lang.Var.isNull(obj.display) ? (obj.name ?? obj.title ?? obj[this._key]) : obj.display;
                 case gn.model.Model.DataType.type:
-                    ret = gn.lang.Var.isNull(ret[this._subKey]) ? gn.model.Model.Type.item : gn.model.Model.Type.group;
+                    return (this._children.has(index) || obj.type === gn.model.Model.Type.group) ? gn.model.Model.Type.group : gn.model.Model.Type.item;
                 case gn.model.Model.DataType.all:
-                    break;
+                    return obj;
                 default:
-                    throw new Error('Invalid type');
-                    break;
+                    throw new Error("Invalid role");
             }
-            return ret;
         }
         reset() {
             this._reset();
-            this.sendEvent('reset');
+            this.sendEvent("reset");
         }
-        _reset(){
-            this._data = {};
-            this._mapData = { null : [] };
+        _reset() {
+            this._data = new Map();
+            this._children = new Map([[null, []]]);
+            this._parent = new Map();
         }
-        _ensureChildMapping( index ) {
-            if( !this._mapData[ index ] ) {
-                this._mapData[ index ] = [];
+        _ensureChildMapping(index) {
+            if (!this._children.has(index)) {
+                this._children.set(index, []);
             }
         }
         _checkIndex(data) {
-            if ( gn.lang.Var.isNull( data[this._key] ) ) {
-                if(this._autoIndex) {
+            if (gn.lang.Var.isNull(data[this._key])) {
+                if (this._autoIndex) {
                     data[this._key] = gn.util.UUID.new();
+                } else {
+                    throw new Error("Data item does not have identifier (" + this._key + ")");
                 }
-                else {
-                    throw new Error('Data item does not have identifier');
-                }
-            }
-            else if( !gn.lang.Var.isNull( this._data[data[this._key]] ) ) {
-                if(this._autoIndex) {
+            } else if (this._data.has(data[this._key]) && this._data.get(data[this._key]) !== data) {
+                if (this._autoIndex) {
                     data[this._key] = gn.util.UUID.new();
-                    this._checkIndex(data);
-                }
-                else {
-                    throw new Error('Every item must have a unique id');
+                } else {
+                    throw new Error("Every item must have a unique id, duplicate: " + data[this._key]);
                 }
             }
         }
-        parent( index ){
-            for( let idx in this._mapData ) {
-                if( this._mapData[ idx ].includes( index ) ) {
-                    if( idx == "null" ) {
-                        return null;
-                    }
-                    return idx;
+        parent(index) {
+            const p = this._parent.get(index);
+            return p === undefined ? null : p;
+        }
+        children(index) {
+            return this._children.get(gn.lang.Var.isNull(index) ? null : index);
+        }
+        /** indexes of all items for which predicate(data) is true */
+        find(predicate) {
+            const out = [];
+            for (const [id, obj] of this._data) {
+                if (predicate(obj, id)) {
+                    out.push(id);
                 }
             }
-            return null;
-        }
-        children( index ) {
-            return this._mapData[ index ];
+            return out;
         }
     }
-    // internal note: insertRow/Colun + move + remove actualy changes structure, first set Data to that, how will we handle index of empty cell, when row is iserted some id is created, but that defeats the puprose of using objects id
-    // ok i have an idea, we make insertCell function that takes row, column, parent and obj and returns index this way we can have our idea of createCell, but are APIs between model compatible???
-    // i have gotten rid of abstract model as i have decided that list/tree views will only work with list/tree model and table view will only work with table models
+
     class TableModel extends gn.core.Object {
         constructor() {
             super();
             throw new TypeError("Not implemented yet");
         }
     }
-    class FilterSortTreeModel extends gn.model.AbstractTreeModel { // for now filterSortModel will only work on TreeModel not on table model
-        constructor( model ) {
+
+    /**
+     * Filters and sorts another tree model without changing it.
+     *
+     *   let model = new gn.model.FilterSortTreeModel(new gn.model.TreeModel());
+     *   model.applyFilter("holiday photo");           // all words, case and accent insensitive, in filterKeys
+     *   model.applyFilter({ name: "abc" });            // per key
+     *   model.filterCB = (data, filter) => ...;        // custom
+     *   model.applySort([{ name: true }]);             // ascending by name, more objects = secondary keys
+     *   model.applySort(null); model.applyFilter(null) // off
+     *
+     * Groups stay visible if they match or contain a match. Contents of a matching group stay visible
+     * (showChildrenOfMatchingGroups). Groups are sorted before items (groupsFirst).
+     */
+    class FilterSortTreeModel extends gn.model.AbstractTreeModel {
+        constructor(model) {
             super();
             this._source = null;
-            this._mapping = { null : [] };
-
+            this._mapping = null;
             this._filterCB = null;
             this._filter = null;
             this._sortCB = null;
             this._sort = null;
-
+            this._filterKeys = ["display", "name", "title"];
+            this._groupsFirst = true;
+            this._showChildrenOfMatchingGroups = true;
+            this._matchCount = 0;
+            this._events = ["reset", "dataSet", "dataChanged", "beforeDataRemoved", "dataRemoved", "dataAdded", "dataMoved"];
             this.sourceModel = model;
         }
         get sourceModel() {
             return this._source;
         }
-        set sourceModel( value ) {
-            if( this._source ) {
-                //TODO
-                this._source.stopForwardEvent( "reset", this );
-                this._source.stopForwardEvent( "dataSet", this );
-                this._source.stopForwardEvent( "dataChanged", this );
-                this._source.stopForwardEvent( "beforeDataRemoved", this );
-                this._source.stopForwardEvent( "dataRemoved", this );
-                this._source.stopForwardEvent( "dataAdded", this );
+        set sourceModel(value) {
+            if (this._source) {
+                for (const type of this._events) {
+                    this._source.removeEventListener(type, this._onSourceEvent, this);
+                }
             }
-            this._mapping = { null : [] };
-            this._source = value;
-            if( this._source ) {
-                this._source.forwardEvent( "reset", this );
-                this._source.forwardEvent( "dataSet", this );
-                this._source.forwardEvent( "dataChanged", this );
-                this._source.forwardEvent( "beforeDataRemoved", this );
-                this._source.forwardEvent( "dataRemoved", this );
-                this._source.forwardEvent( "dataAdded", this );
+            this._source = value || null;
+            if (this._source) {
+                for (const type of this._events) {
+                    this._source.addEventListener(type, this._onSourceEvent, this);
+                }
             }
+            this._recompute();
         }
-        set filterCB( value ) {
+        set filterCB(value) {
             this._filterCB = value;
         }
-        set sortCB( value ) {
+        set sortCB(value) {
             this._sortCB = value;
         }
+        /** keys searched by a string filter */
+        set filterKeys(value) {
+            this._filterKeys = value;
+        }
+        get filterKeys() {
+            return this._filterKeys;
+        }
+        set groupsFirst(value) {
+            this._groupsFirst = !!value;
+            this._applyFilterSort();
+        }
+        set showChildrenOfMatchingGroups(value) {
+            this._showChildrenOfMatchingGroups = !!value;
+            this._applyFilterSort();
+        }
+        get filter() {
+            return this._filter;
+        }
+        get sort() {
+            return this._sort;
+        }
+        get active() {
+            return this._isFiltering() || !gn.lang.Var.isNull(this._sort) || this._groupsFirstActive();
+        }
+        /** number of items (not groups) that matched the filter */
+        get matchCount() {
+            return this._matchCount;
+        }
+        _isFiltering() {
+            if (gn.lang.Var.isNull(this._filter)) {
+                return false;
+            }
+            if (gn.lang.Var.isString(this._filter)) {
+                return String(this._filter).trim().length > 0;
+            }
+            return true;
+        }
+        _groupsFirstActive() {
+            return this._groupsFirst && !gn.lang.Var.isNull(this._sort);
+        }
         /**
-         * Object of properties and value that is passed to includes function on a string eg. { name: "test" }
-         * Applyes filter, for default filtering use param, it only handeles strings
-         * if custom CB is supplied value is its 2. argument
-         * @param {Object{prop: string}} value 
+         * @param {String|Object} value string = search in filterKeys, object = { key: text }, null = off
          */
-        applyFilter( value ) { 
-            this._filter = value;
+        applyFilter(value) {
+            this._filter = value === "" ? null : value;
             this._applyFilterSort();
         }
         /**
-         * @param {Array<{prop: boolean}>} criteria An array of objects defining sort criteria. eb. [ { name: false } ]
-         * Each object should have a property and boolean direction (true='asc' or false='desc')
-         * if CB is supplied, this is 2. parameter of function
+         * @param {Array<Object>|Object} value [{ name: true }, { createdAt: false }] true = ascending; null = off
          */
-        applySort( value ) { 
+        applySort(value) {
+            if (gn.lang.Var.isObject(value)) {
+                value = [value];
+            }
             this._sort = value;
             this._applyFilterSort();
         }
         _applyFilterSort() {
-            this._mapping = { null : [] };
-            if( !gn.lang.Var.isNull( this._filter ) ) {
-                this._filterInternal();
-            }
-            if( !gn.lang.Var.isNull( this._sort ) ) {
-                this._sortInternal();
-            }
-            this.sendEvent( "decorationChanged" );
+            this._recompute();
+            this.sendEvent("decorationChanged");
         }
-        _filterInternal( parent = null ) {
-            let filterFunc = this._defaultFilter;
-            if( this._filterCB ) {
-                filterFunc = this._filterCB;
+        _onSourceEvent(e) {
+            if (e.type !== "beforeDataRemoved") {
+                this._recompute();
             }
-            let ret = false;
-            
-            for( let i = 0; i < this._source.rowCount( parent ); i++ ) {
-                let index =  this._source.index( i, parent )
-                let bAccept = false;
-                if( this._source.children( index ) ) {
-                    this._mapping [ index ] = [];
-                    bAccept = this._filterInternal( index );
-                }
-                if( !bAccept ) {
-                    bAccept = filterFunc.call( this , this.data( index, gn.model.Model.DataType.all ), this._filter );
-                }
-                if( bAccept ) {
-                    ret = true;
-                    this._mapping[ parent ].push( index )
-                }
+            if (e.type === "dataChanged" && this.active) {
+                // a change may move the item or hide it
+                this.sendEvent("dataChanged", e.data);
+                this.sendEvent("decorationChanged");
+                return;
             }
-            return ret
+            this.sendEvent(e.type, e.data);
         }
-        _defaultFilter( data, filter ) { // arguments should be object with key -> value and it works only with strings
-            let bRet = true;
-            for( let key in filter ) {
-                bRet &= data[ key ].includes( filter[ key ] );
-            }
-            return bRet;
+        /** true if the item itself matched the current filter (not only something inside it) */
+        matches(index) {
+            return !this._isFiltering() || (this._selfMatches ? this._selfMatches.has(index) : false);
         }
-        _sortInternal() {
-            let sortFunc = this._defaultSort;
-            if( this._sortCB ) {
-                sortFunc = this._sortCB;
+        _recompute() {
+            this._matchCount = 0;
+            this._selfMatches = new Set();
+            if (!this._source || !this.active) {
+                this._mapping = null;
+                return;
             }
-            let swapped;
-            let tmp = null;
-            for( let key in this._mapping ) {
-                let n = this._mapping[ key ].length;
-                for( let i = 0; i < n - 1; i++ ) {
-                    swapped = false;
-                    for( let j = 0; j < n - i - 1; j++ ) {
-                        if( sortFunc.call( this, this.data( this._mapping[ key ][ j ], gn.model.Model.DataType.all ), this.data( this._mapping[ key ][j + 1], gn.model.Model.DataType.all ), this._sort ) > 0 ) {
-                            tmp = this._mapping[ key ][j];
-                            this._mapping[ key ][j] = this._mapping[ key ][j + 1];
-                            this._mapping[ key ][j + 1] = tmp;
-                            swapped = true;
-                        }
-                    }
-                    if (!swapped)
-                        break;
+            this._mapping = new Map();
+            const filtering = this._isFiltering();
+            this._build(null, filtering, false);
+            if (!gn.lang.Var.isNull(this._sort)) {
+                for (const list of this._mapping.values()) {
+                    this._sortList(list);
                 }
             }
         }
-        _defaultSort( dataA, dataB, sort ) { // sort should be an array of keys, it only supports strings and numerical values
-            let ret = 0;
-            if( gn.lang.Var.isArray( sort ) ) {
-                for( let sortObj of sort.toReversed() ) {
-                    for( let key in sortObj ) {
-                        if( gn.lang.Var.isString( dataA[ key ] ) ) {
-                            ret = dataA[ key ].localeCompare( dataB[ key ] ) * ( ( sortObj[ key ] ? 1 : -1) );
-                            if( ret ) { 
-                                return ret;
-                            }
-                        }
+        /** fills mapping for parent, returns true if anything inside matched */
+        _build(parent, filtering, ancestorMatched) {
+            const src = this._source;
+            const list = [];
+            this._mapping.set(parent, list);
+            const n = src.rowCount(parent);
+            let any = false;
+            for (let i = 0; i < n; i++) {
+                const idx = src.index(i, parent);
+                const isGroup = src.data(idx, gn.model.Model.DataType.type) === gn.model.Model.Type.group;
+                let accept = !filtering || ancestorMatched;
+                let selfMatch = false;
+                if (filtering && !ancestorMatched) {
+                    selfMatch = this._matches(src.data(idx, gn.model.Model.DataType.all), idx);
+                    accept = selfMatch;
+                    if (selfMatch) {
+                        this._selfMatches.add(idx);
                     }
                 }
+                if (isGroup) {
+                    const inside = this._build(idx, filtering, ancestorMatched || (selfMatch && this._showChildrenOfMatchingGroups));
+                    accept = accept || inside;
+                } else if (accept && filtering) {
+                    this._matchCount++;
+                }
+                if (accept) {
+                    list.push(idx);
+                    any = true;
+                }
             }
-            return ret;
+            return any;
         }
-        // model functions
-        set key(value){
+        _matches(data, idx) {
+            if (this._filterCB) {
+                return !!this._filterCB.call(this, data, this._filter, idx);
+            }
+            return this._defaultFilter(data, this._filter);
+        }
+        _defaultFilter(data, filter) {
+            if (!data) {
+                return false;
+            }
+            if (gn.lang.Var.isString(filter)) {
+                const text = this._filterKeys.map(k => data[k]).filter(v => !gn.lang.Var.isNull(v)).join(" ");
+                return gn.lang.String.matches(text, filter);
+            }
+            for (const key in filter) {
+                if (!gn.lang.String.matches(data[key], filter[key])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        _sortList(list) {
+            const src = this._source;
+            const T = gn.model.Model;
+            const decorated = list.map((idx, i) => ({
+                idx, i,
+                data: src.data(idx, T.DataType.all),
+                group: src.data(idx, T.DataType.type) === T.Type.group,
+            }));
+            decorated.sort((a, b) => {
+                if (this._groupsFirst && a.group !== b.group) {
+                    return a.group ? -1 : 1;
+                }
+                let r = this._sortCB ? this._sortCB.call(this, a.data, b.data, this._sort) : this._defaultSort(a.data, b.data, this._sort);
+                return r || (a.i - b.i); // stable
+            });
+            for (let i = 0; i < list.length; i++) {
+                list[i] = decorated[i].idx;
+            }
+        }
+        _defaultSort(dataA, dataB, sort) {
+            if (!gn.lang.Var.isArray(sort)) {
+                return 0;
+            }
+            for (const sortObj of sort) {
+                for (const key in sortObj) {
+                    const dir = sortObj[key] ? 1 : -1;
+                    const r = gn.model.FilterSortTreeModel.compare(dataA[key], dataB[key]);
+                    if (r) {
+                        return r * dir;
+                    }
+                }
+            }
+            return 0;
+        }
+        /** compares numbers numerically, strings naturally ("file2" < "file10"), null last */
+        static compare(a, b) {
+            const an = gn.lang.Var.isNull(a) || a === "";
+            const bn = gn.lang.Var.isNull(b) || b === "";
+            if (an || bn) {
+                return an === bn ? 0 : (an ? 1 : -1);
+            }
+            if (typeof a === "number" && typeof b === "number") {
+                return a - b;
+            }
+            if (typeof a === "boolean" || typeof b === "boolean") {
+                return (a ? 1 : 0) - (b ? 1 : 0);
+            }
+            if (a instanceof Date && b instanceof Date) {
+                return a - b;
+            }
+            return gn.model.FilterSortTreeModel._collator.compare(String(a), String(b));
+        }
+        // model interface
+        set key(value) {
             this._source.key = value;
         }
-        set subKey( value ){
-            this._subKey = value;
+        get key() {
+            return this._source.key;
         }
-        rowCount( row = null ){
-            if( gn.lang.Var.isNull( this._filter ) && gn.lang.Var.isNull( this._sort ) ) {
-                return this._source.rowCount( row );
+        set subKey(value) {
+            this._source.subKey = value;
+        }
+        has(index) {
+            if (!this._mapping) {
+                return this._source ? this._source.has(index) : false;
             }
-            return this._mapping[ row ]?.length || 0;
-        }
-        index( row, parent = null ) {
-            if( gn.lang.Var.isNull( this._filter ) && gn.lang.Var.isNull( this._sort ) ) {
-                return this._source.index( row, parent );
+            if (!this._source.has(index)) {
+                return false;
             }
-            if( row >= 0 && row < this.rowCount( parent ) ) {
-                return this._mapping[ parent ][ row ];
+            const p = this._source.parent(index);
+            const list = this._mapping.get(p);
+            return !!list && list.includes(index);
+        }
+        rowCount(parent = null) {
+            parent = gn.lang.Var.isNull(parent) ? null : parent;
+            if (!this._mapping) {
+                return this._source ? this._source.rowCount(parent) : 0;
             }
-            return null;
+            const list = this._mapping.get(parent);
+            return list ? list.length : 0;
         }
-        setDataFromFlat( ...args ) {
-            return this._source ? this._source.setDataFromFlat( ...args ) : null;
+        index(row, parent = null) {
+            parent = gn.lang.Var.isNull(parent) ? null : parent;
+            if (!this._mapping) {
+                return this._source ? this._source.index(row, parent) : null;
+            }
+            const list = this._mapping.get(parent);
+            return list && row >= 0 && row < list.length ? list[row] : null;
         }
-        setData( data ) { // param array
-            return this._source ? this._source.setData( data ) : null;
+        setDataFromFlat(...args) {
+            return this._source ? this._source.setDataFromFlat(...args) : null;
         }
-        changeData( index, key, value ){
-            return this._source ? this._source.changeData( index, key, value ) : null;
+        setData(data) {
+            return this._source ? this._source.setData(data) : null;
+        }
+        changeData(index, key, value) {
+            return this._source ? this._source.changeData(index, key, value) : null;
         }
         data(index, role) {
-            return this._source ? this._source.data( index, role ) : null;
+            return this._source ? this._source.data(index, role) : null;
         }
         reset() {
             return this._source ? this._source.reset() : null;
         }
-        insertRow( ...args ) { 
-            return this._source ? this._source.insertRow( ...args ) : null;
+        insertRow(...args) {
+            return this._source ? this._source.insertRow(...args) : null;
         }
-        moveRow() {
-            return this._source ? this._source.moveRow( index ) : null;
+        moveRow(...args) {
+            return this._source ? this._source.moveRow(...args) : null;
         }
-        removeData( index ) {
-            return this._source ? this._source.removeData( index ) : null;
+        removeData(index) {
+            return this._source ? this._source.removeData(index) : null;
         }
-        parent( index ) {
-            return this._source ? this._source.parent( index ) : null;
+        parent(index) {
+            return this._source ? this._source.parent(index) : null;
         }
-        children( index ) {
-            return this._source ? this._source.children( index ) : null;
+        children(index) {
+            if (!this._mapping) {
+                return this._source ? this._source.children(index) : null;
+            }
+            return this._mapping.get(gn.lang.Var.isNull(index) ? null : index);
         }
-    } 
-    class filterSortTableModel extends gn.core.Object {
-        constructor() {
-            super();
-            throw new TypeError("Not implemented yet");
-        }
-    }
-    class selectionModel extends gn.core.Object {
-        constructor() {
-            super();
-            throw new TypeError("Not implemented yet");
+        find(predicate) {
+            return this._source ? this._source.find(predicate).filter(i => this.has(i)) : [];
         }
     }
+    FilterSortTreeModel._collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+    /**
+     * Selected indexes of a view. mode: "single" | "multi" | "none"
+     * Events: selectionChanged (data: array of indexes)
+     */
+    class SelectionModel extends gn.core.Object {
+        constructor(mode = "single") {
+            super();
+            this._mode = mode;
+            this._selected = new Set();
+            this._anchor = null;
+        }
+        set mode(value) {
+            this._mode = value;
+            if (value === "none") {
+                this.clear();
+            } else if (value === "single" && this._selected.size > 1) {
+                this.select(Array.from(this._selected)[0]);
+            }
+        }
+        get mode() {
+            return this._mode;
+        }
+        get selected() {
+            return Array.from(this._selected);
+        }
+        get current() {
+            return this._anchor;
+        }
+        isSelected(index) {
+            return this._selected.has(index);
+        }
+        select(index, add = false) {
+            if (this._mode === "none") {
+                return;
+            }
+            if (!add || this._mode === "single") {
+                this._selected.clear();
+            }
+            this._selected.add(index);
+            this._anchor = index;
+            this._changed();
+        }
+        toggle(index) {
+            if (this._selected.has(index)) {
+                this.deselect(index);
+            } else {
+                this.select(index, true);
+            }
+        }
+        deselect(index) {
+            if (this._selected.delete(index)) {
+                this._changed();
+            }
+        }
+        setSelection(indexes) {
+            this._selected = new Set(this._mode === "single" ? indexes.slice(0, 1) : indexes);
+            this._changed();
+        }
+        clear() {
+            if (this._selected.size) {
+                this._selected.clear();
+                this._anchor = null;
+                this._changed();
+            }
+        }
+        _changed() {
+            this.sendEvent("selectionChanged", this.selected);
+        }
+    }
+
     Model = {};
     Model.DataType = gn.lang.Enum({
         display: 1,
-        type: 2,    // gn.model.Model.Type
+        type: 2,
         all: 3,
     });
     Model.Type = gn.lang.Enum({
         item: 1,
-        group: 2
+        group: 2,
     });
 }

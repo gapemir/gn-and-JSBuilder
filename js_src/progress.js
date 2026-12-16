@@ -2,6 +2,9 @@ namespace gn.ui.progress {
     class ProgressBase extends gn.ui.basic.Widget {
         constructor(){
             super();
+            this.setAttribute("role", "progressbar");
+            this.setAttribute("aria-valuemin", 0);
+            this.setAttribute("aria-valuemax", 100);
 
             this._start = 0;
             this._end = 100;
@@ -13,19 +16,26 @@ namespace gn.ui.progress {
 
         set start(start) {
             this._start = start;
+            this._updateVisualProgress();
         }
         get start() {
             return this._start;
         }
         set end(end) {
             this._end = end;
+            this._updateVisualProgress();
+        }
+        /** shows the progress (adds gn-active) while value is between start and end */
+        get active() {
+            return this._infinite || (this._value > this._start && this._value < this._end);
         }
         get end() {
             return this._end;
         } 
         set value(value) {
-            this._value = value;
+            this._value = gn.lang.Var.isNumber(value) ? value : 0;
             this._updateVisualProgress();
+            this.setAttribute("aria-valuenow", this._value);
         }
         get value() {
             return this._value;
@@ -47,7 +57,11 @@ namespace gn.ui.progress {
 
         }
         _calcPercentage(){
-            return (this._value - this._start) / (this._end - this._start);
+            const range = this._end - this._start;
+            if (!range) {
+                return 0;
+            }
+            return Math.max(0, Math.min(1, (this._value - this._start) / range));
         }
     }
     class ProgressBar extends gn.ui.progress.ProgressBase {
@@ -59,9 +73,11 @@ namespace gn.ui.progress {
             this.add(this._bar);
         }
         _updateVisualProgress() {
-            let percentage = this._calcPercentage()
-            let offset = percentage * this.width;
-            this._bar.width = offset;
+            if (!this._bar) {
+                return;
+            }
+            this._bar.setStyle("width", (this._calcPercentage() * 100) + "%");
+            this.toggleClass("gn-active", this.active);
         }
         _updateInfiniteState() {
             if (this.infinite) {
@@ -83,9 +99,11 @@ namespace gn.ui.progress {
             this.add(this._bar);
         }
         _updateVisualProgress() {
-            let percentage = this._calcPercentage()
-            let offset = percentage * this.width;
-            this._bar.width = offset;
+            if (!this._bar) {
+                return;
+            }
+            this._bar.setStyle("width", (this._calcPercentage() * 100) + "%");
+            this.toggleClass("gn-active", this.active);
         }
         _updateInfiniteState() {
             if (this.infinite) {
@@ -108,7 +126,7 @@ namespace gn.ui.progress {
 
             this.width = this._size;
             this.height = this._size;
-            gn.event.Timer.singleShot(this, () => this._initSvgLayout(), 0);
+            this._initSvgLayout();
         }
 
         _initSvgLayout() {            

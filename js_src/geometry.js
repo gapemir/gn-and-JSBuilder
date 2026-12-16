@@ -40,6 +40,15 @@ namespace gn.geometry{
          * @param {gn.geometry.Point} point 
          * @returns true if point is inside
          */
+        static fromDOMRect(r) {
+            return new gn.geometry.Rect(r.x, r.y, r.width, r.height);
+        }
+        contains(rect) {
+            return rect.left >= this.left && rect.right <= this.right && rect.top >= this.top && rect.bottom <= this.bottom;
+        }
+        intersects(rect) {
+            return rect.left < this.right && rect.right > this.left && rect.top < this.bottom && rect.bottom > this.top;
+        }
         pointInside(point) {
             return (
                 point.x >= this.x &&

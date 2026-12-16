@@ -7,7 +7,7 @@ namespace gn.lang {
             return gn.lang.Var.isNull(value) || ((gn.lang.Var.isArray(value) || gn.lang.Var.isString(value)) && value.length === 0) || value.size === 0 || (gn.lang.Var.isObject(value) && Object.keys(value).length === 0);
         }
         static isArray(value){
-            return value instanceof Array;
+            return Array.isArray(value);
         }
         static isString(value){
             return typeof value === 'string' || value instanceof String || value instanceof gn.locale.LocaleString;
@@ -21,8 +21,13 @@ namespace gn.lang {
         static isFunction(value){
             return typeof value === 'function';
         }
+        /** plain object ({} or Object.create(null)), also from other frames */
         static isObject(value) {
-            return typeof value === 'object' && value !== null && value.constructor === Object;
+            if (typeof value !== 'object' || value === null || Object.prototype.toString.call(value) !== '[object Object]') {
+                return false;
+            }
+            const proto = Object.getPrototypeOf(value);
+            return proto === null || Object.getPrototypeOf(proto) === null;
         }
         static isConstructable(value) {
             return typeof value === 'function' && /^class\s/.test(Function.prototype.toString.call(value))
@@ -64,7 +69,35 @@ namespace gn.lang {
             return gn.lang.Var.isString(value);
         }
         static isEmpty (value){
-            return !!(gn.lang.Var.isNull(value) || value.length === 0);
+            return !!(gn.lang.Var.isNull(value) || globalThis.String(value).length === 0);
+        }
+        /** lower case, without diacritics (č -> c), useful for search */
+        static normalize(value) {
+            if (gn.lang.Var.isNull(value)) {
+                return "";
+            }
+            return globalThis.String(value).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+        }
+        /** true if every word of query is found in text (case and diacritics insensitive) */
+        static matches(text, query) {
+            const t = gn.lang.String.normalize(text);
+            const words = gn.lang.String.normalize(query).split(/\s+/).filter(w => w.length);
+            return words.every(w => t.includes(w));
+        }
+        static escapeHtml(value) {
+            return globalThis.String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+        }
+        /** format("%1 of %2", 3, 10) -> "3 of 10" */
+        static format(text, ...args) {
+            return globalThis.String(text).replace(/%(\d+)/g, (m, i) => (args[i - 1] !== undefined ? args[i - 1] : m));
+        }
+        static formatBytes(bytes, decimals = 1) {
+            if (!bytes) {
+                return "0 B";
+            }
+            const units = ["B", "KB", "MB", "GB", "TB"];
+            const i = Math.min(units.length - 1, Math.floor(Math.log(Math.abs(bytes)) / Math.log(1024)));
+            return (bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : decimals) + " " + units[i];
         }
     }
     class Number { // TODO ?
@@ -78,7 +111,34 @@ namespace gn.lang {
             return gn.lang.Var.isObject(value);
         }
         static isEmpty(obj){
-            return Object.keys(obj).length === 0;
+            return gn.lang.Var.isNull(obj) || Object.keys(obj).length === 0;
+        }
+        /** deep merge of plain objects, arrays are replaced */
+        static deepMerge(target, ...sources) {
+            for (const source of sources) {
+                if (!gn.lang.Var.isObject(source)) {
+                    continue;
+                }
+                for (const key of Object.keys(source)) {
+                    if (gn.lang.Var.isObject(source[key]) && gn.lang.Var.isObject(target[key])) {
+                        gn.lang.Object.deepMerge(target[key], source[key]);
+                    } else {
+                        target[key] = source[key];
+                    }
+                }
+            }
+            return target;
+        }
+        /** reads "a.b.c" from obj */
+        static get(obj, path, defaultValue) {
+            let cur = obj;
+            for (const part of globalThis.String(path).split(".")) {
+                if (cur === null || cur === undefined) {
+                    return defaultValue;
+                }
+                cur = cur[part];
+            }
+            return cur === undefined ? defaultValue : cur;
         }
         /**
          * Adds properties from source to target
@@ -86,15 +146,15 @@ namespace gn.lang {
          * @param {Object} source 
          * @returns {Object} 
          */
-        static merge(obj1, obj2) {
-            return Object.assign(obj1, obj2);
+        static merge(obj1, ...objs) {
+            return Object.assign(obj1, ...objs.filter(o => !gn.lang.Var.isNull(o)));
         }
         static clone( value, deep )
         {
             if ( gn.lang.Var.isObject( value ) ) {
                 var clone = {};
                 for( var key in value ) {
-                    clone[ key ] = deep ? gn.lang.Object.clone( value[key], deep ) : item;
+                    clone[ key ] = deep ? gn.lang.Object.clone( value[key], deep ) : value[ key ];
                 }
                 return clone;
             }

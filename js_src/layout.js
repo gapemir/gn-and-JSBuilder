@@ -20,6 +20,12 @@ namespace gn.ui.layout {
             this._widget.addClasses( this._getClasses() );
             this._widget.setStyles( this._getStyles() );
         }
+        get widget() {
+            return this._widget;
+        }
+        static _px(value) {
+            return gn.lang.Var.isNumber(value) ? value + "px" : String(value);
+        }
         get gap() {
             return this._gap;
         }
@@ -29,8 +35,7 @@ namespace gn.ui.layout {
             }
             this._gap = value;
             if (this._widget) {
-                value = gn.lang.Var.isNumber(value) ? value + "px" : value;
-                this._widget.setStyle("gap", value);
+                this._widget.setStyle("gap", gn.ui.layout.AbstractLayout._px(value));
             }
         }
         _getClasses() {
@@ -43,6 +48,8 @@ namespace gn.ui.layout {
     class Box extends gn.ui.layout.AbstractLayout {
         constructor( direction, gap = 0, wrap = false ) {
             super();
+            this._align = null;
+            this._justify = null;
             this._direction = direction;
             this._gap = 0;
             this._wrap = false;
@@ -68,6 +75,26 @@ namespace gn.ui.layout {
         get wrap() {
             return this._wrap;
         }
+        /** css align-items: start|center|end|stretch|baseline */
+        set align(value) {
+            this._align = value;
+            if (this._widget) {
+                this._widget.setStyle("align-items", value);
+            }
+        }
+        get align() {
+            return this._align;
+        }
+        /** css justify-content: start|center|end|space-between|space-around */
+        set justify(value) {
+            this._justify = value;
+            if (this._widget) {
+                this._widget.setStyle("justify-content", value);
+            }
+        }
+        get justify() {
+            return this._justify;
+        }
         set wrap(value) {
             if (typeof value !== "boolean") {
                 throw new Error("Wrap must be a boolean");
@@ -82,11 +109,17 @@ namespace gn.ui.layout {
         }
         _getStyles() {
             let ret = {};
-            if(this.gap != 0){
-                ret["gap"] = this.gap + "px";
+            if(this.gap){
+                ret["gap"] = gn.ui.layout.AbstractLayout._px(this.gap);
             }
             if(this.wrap){
                 ret["flex-wrap"] = "wrap";
+            }
+            if(this._align){
+                ret["align-items"] = this._align;
+            }
+            if(this._justify){
+                ret["justify-content"] = this._justify;
             }
             return ret;
         }
@@ -204,8 +237,8 @@ namespace gn.ui.layout {
             if(!gn.lang.Var.isNull(this.templateRows)) {
                 ret["grid-template-rows"] = this.templateRows;
             }
-            if (this.gap != 0) {
-                ret["gap"] = this.gap ?? 0 + "px";
+            if (this.gap) {
+                ret["gap"] = gn.ui.layout.AbstractLayout._px(this.gap);
             }
             return ret;
         }

@@ -7,7 +7,10 @@ namespace gn.event {
             this._data = data;
             this._timestamp = Date.now();
             this._bubbles = bubbles;
-            this._stopPropagation = false;
+            this._propagationStopped = false;
+            this._immediateStopped = false;
+            this._defaultPrevented = false;
+            this._nativeEvent = null;
         }
         get type() {
             return this._type;
@@ -15,13 +18,21 @@ namespace gn.event {
         get data() {
             return this._data;
         }
+        /** object whose listeners are currently called (changes while bubbling) */
         get sender() {
             return this._sender;
         }
         set sender(sender) {
             this._sender = sender;
         }
+        get currentTarget() {
+            return this._sender;
+        }
+        /** object that sent the event */
         get originalSender() {
+            return this._originalSender;
+        }
+        get target() {
             return this._originalSender;
         }
         get bubbles() {
@@ -30,144 +41,247 @@ namespace gn.event {
         get timestamp() {
             return this._timestamp;
         }
-        get stopPropagation() {
-            return this._stopPropagation;
+        get nativeEvent() {
+            return this._nativeEvent;
         }
-        set stopPropagation(value) {
-            this._stopPropagation = value;
+        get propagationStopped() {
+            return this._propagationStopped;
+        }
+        get defaultPrevented() {
+            return this._defaultPrevented;
+        }
+        /** stops bubbling to parents, other listeners of the current object are still called */
+        stopPropagation() {
+            this._propagationStopped = true;
+            if (this._nativeEvent) {
+                this._nativeEvent.stopPropagation();
+            }
+        }
+        /** stops bubbling and also skips remaining listeners of the current object */
+        stopImmediatePropagation() {
+            this._propagationStopped = true;
+            this._immediateStopped = true;
+        }
+        preventDefault() {
+            this._defaultPrevented = true;
+            if (this._nativeEvent && this._nativeEvent.cancelable) {
+                this._nativeEvent.preventDefault();
+            }
         }
         copyFromNative(domEvent) {
-            if( !domEvent ) return;
-            const standardProps = [ "target", "currentTarget", "altKey", "ctrlKey", "shiftKey", "metaKey" ];
-            for( const prop of standardProps ) {
-                if( prop in domEvent ) {
-                    this [ prop ] = domEvent [ prop ];
+            if (!domEvent) {
+                return;
+            }
+            this._nativeEvent = domEvent;
+            const standardProps = ["altKey", "ctrlKey", "shiftKey", "metaKey"];
+            for (const prop of standardProps) {
+                if (prop in domEvent) {
+                    this[prop] = domEvent[prop];
                 }
             }
-            for( const [ eventType, props ] of Object.entries( gn.event.Event.COPY_FROM_NATIVE ) ) {
-                if( domEvent instanceof window [ eventType ] ) {
-                    for( const prop of props ) {
-                        if( prop in domEvent ) {
-                            this [ prop ] = domEvent [ prop ];
+            this.nativeTarget = domEvent.target;
+            for (const [eventType, props] of globalThis.Object.entries(gn.event.Event.COPY_FROM_NATIVE)) {
+                if (window[eventType] && domEvent instanceof window[eventType]) {
+                    for (const prop of props) {
+                        if (prop in domEvent) {
+                            this[prop] = domEvent[prop];
                         }
                     }
                 }
             }
         }
         set(obj) {
-            if( obj && typeof obj === "object" ) {
-                Object.assign( this, obj );
+            if (obj && typeof obj === "object") {
+                globalThis.Object.assign(this, obj);
             }
         }
         clone() {
-            const clone = new gn.event.Event( this._type, this._sender, this._data, this._bubbles );
+            const clone = new gn.event.Event(this._type, this._sender, this._data, this._bubbles);
             clone._timestamp = this._timestamp;
-            clone._stopPropagation = this._stopPropagation;
             return clone;
         }
     }
 
     Event.COPY_FROM_NATIVE = {
-        'MouseEvent': ['clientX', 'clientY', 'screenX', 'screenY', 'button', 'buttons'],
-        'WheelEvent': ['deltaX', 'deltaY', 'deltaZ', 'deltaMode'],
-        'KeyboardEvent': ['key', 'code', 'keyCode', 'which'],
-        'TouchEvent': ['touches', 'targetTouches', 'changedTouches'],
-        'FocusEvent': ['relatedTarget'],
-        'DragEvent': ['dataTransfer']
+        "MouseEvent": ["clientX", "clientY", "screenX", "screenY", "pageX", "pageY", "offsetX", "offsetY", "movementX", "movementY", "button", "buttons"],
+        "PointerEvent": ["pointerId", "pointerType", "pressure", "isPrimary"],
+        "WheelEvent": ["deltaX", "deltaY", "deltaZ", "deltaMode"],
+        "KeyboardEvent": ["key", "code", "keyCode", "which", "repeat", "isComposing"],
+        "TouchEvent": ["touches", "targetTouches", "changedTouches"],
+        "FocusEvent": ["relatedTarget"],
+        "DragEvent": ["dataTransfer"],
+        "InputEvent": ["inputType"],
     };
+
+    /**
+     * Central event dispatcher. Every gn.core.Object uses it through addEventListener/sendEvent.
+     *
+     * Listeners are stored by target object id. They are also indexed by context so that when
+     * the context object is disposed, its listeners on other objects are removed too
+     * (no more callbacks into disposed widgets).
+     */
     class Emitter {
         constructor() {
-            this._listeners = new Map(); // Map<objectId, Map<eventType, Set<listenerEntry>>>
-            this._forwards = new Map(); // Map<forwardKey, listenerId>
-            this._idCache = [];
-            this._nextId = 0;
+            this._listeners = new Map(); // targetId -> Map<type, Entry[]>
+            this._byContext = new Map(); // contextId -> Set<Entry>
+            this._byId = new Map();      // listenerId -> Entry
+            this._forwards = new Map();  // "srcId|type|tgtId" -> listenerId
+            this._nextId = 1;
             this._managersSupportedTypes = new Set();
-            this._bubblingStack = [];
+            this._managers = [];
+            this._typeHooks = new Map(); // type -> { added(obj), removed(obj) }
+            this._internalId = "emitter";
         }
         static instance() {
-            if(!gn.event.Emitter._instance) {
+            if (!gn.event.Emitter._instance) {
                 gn.event.Emitter._instance = new gn.event.Emitter();
                 gn.event.Emitter._instance.registerHandlers();
             }
             return gn.event.Emitter._instance;
         }
         registerHandlers() {
-            new gn.event.manager.PointerManager();
-            new gn.event.manager.InputManager();
-            new gn.event.manager.FocusManager();
-            new gn.event.manager.DragManager();
-            new gn.event.manager.WheelManager();
-            new gn.event.manager.MobileScrollManager();
+            if (typeof document === "undefined") {
+                return; // headless (e.g. node tests)
+            }
+            const m = gn.event.manager;
+            this._managers.push(
+                new m.PointerManager(),
+                new m.InputManager(),
+                new m.FocusManager(),
+                new m.KeyManager(),
+                new m.DragManager(),
+                new m.DropManager(),
+                new m.WheelManager(),
+                new m.MobileScrollManager(),
+            );
+        }
+        getManager(cls) {
+            return this._managers.find(m => m instanceof cls) || null;
         }
         addManager(manager) {
-            for( const type of manager.internalEvents ) {
-                this._managersSupportedTypes.add( type );
+            for (const type of manager.internalEvents) {
+                this._managersSupportedTypes.add(type);
             }
         }
-        addEventListener( object, type, listener, context ) {
+        /**
+         * Hooks are called when the first listener of a type is added to an object or the last one is removed.
+         * Used e.g. by the resize event which needs a ResizeObserver only while somebody listens.
+         */
+        registerTypeHook(type, added, removed) {
+            this._typeHooks.set(type, { added, removed });
+        }
+
+        addEventListener(object, type, listener, context, options) {
             if (gn.lang.Var.isString(object)) {
-                return this.addEventListener( this, object, type, listener );
+                return this.addEventListener(this, object, type, listener, context);
             }
-            if( typeof listener !== 'function' ) {
-                throw new TypeError( `Listener for event "${type}" must be a function` );
+            if (typeof listener !== "function") {
+                throw new TypeError(`Listener for event "${type}" must be a function`);
             }
-            if(object.disposed) {
-                throw new TypeError("Trying to add lisner to disposed object")
-            }
-
-            const internalId = gn.core.Object.getInternalId( object );
-            if( !this._listeners.has(internalId)) {
-                this._listeners.set(internalId, new Map());
+            if (object.disposed) {
+                console.warn(`Adding listener "${type}" to a disposed object ignored`);
+                return null;
             }
 
-            const objectEvents = this._listeners.get(internalId);
-            if(!objectEvents.has(type)) {
-                objectEvents.set(type, new Set());
+            const targetId = gn.core.Object.getInternalId(object);
+            let objectEvents = this._listeners.get(targetId);
+            if (!objectEvents) {
+                objectEvents = new Map();
+                this._listeners.set(targetId, objectEvents);
             }
-
-            const eventListeners = objectEvents.get(type);
-
-            for (const existing of eventListeners) {
+            let entries = objectEvents.get(type);
+            if (!entries) {
+                entries = [];
+                objectEvents.set(type, entries);
+            }
+            for (const existing of entries) {
                 if (existing.listener === listener && existing.context === context) {
                     return existing.id;
                 }
             }
+            const entry = {
+                id: (this._nextId++).toString(),
+                targetId,
+                target: object,
+                type,
+                listener,
+                context,
+                contextId: null,
+                once: !!(options && options.once),
+                removed: false,
+            };
+            entries.push(entry);
+            this._byId.set(entry.id, entry);
 
-            const entry = { listener, context, id: this._getNextId() };
-            eventListeners.add(entry);
-
-            if (this._managersSupportedTypes.has(type)) {
-                if (type.startsWith('focus') && object.focusable === undefined) {
-                    object.focusable = -1;
+            if (context && typeof context === "object" && context !== object && context._internalId) {
+                entry.contextId = context._internalId;
+                let set = this._byContext.get(entry.contextId);
+                if (!set) {
+                    set = new Set();
+                    this._byContext.set(entry.contextId, set);
                 }
+                set.add(entry);
+            }
+
+            if (this._managersSupportedTypes.has(type) && type.startsWith("focus") && object.focusable === -1) {
+                object.focusable = -1;
+            }
+            if (entries.length === 1 && this._typeHooks.has(type)) {
+                this._typeHooks.get(type).added(object);
             }
             return entry.id;
+        }
+
+        _removeEntry(entry) {
+            if (entry.removed) {
+                return;
+            }
+            entry.removed = true;
+            this._byId.delete(entry.id);
+            if (entry.contextId) {
+                const set = this._byContext.get(entry.contextId);
+                if (set) {
+                    set.delete(entry);
+                    if (set.size === 0) {
+                        this._byContext.delete(entry.contextId);
+                    }
+                }
+            }
+            const objectEvents = this._listeners.get(entry.targetId);
+            if (!objectEvents) {
+                return;
+            }
+            const entries = objectEvents.get(entry.type);
+            if (!entries) {
+                return;
+            }
+            const idx = entries.indexOf(entry);
+            if (idx >= 0) {
+                entries.splice(idx, 1);
+            }
+            if (entries.length === 0) {
+                objectEvents.delete(entry.type);
+                if (objectEvents.size === 0) {
+                    this._listeners.delete(entry.targetId);
+                }
+                if (this._typeHooks.has(entry.type)) {
+                    this._typeHooks.get(entry.type).removed(entry.target);
+                }
+            }
         }
 
         removeEventListener(object, type, listener, context) {
             if (gn.lang.Var.isString(object)) {
                 return this.removeEventListener(this, object, type, listener);
             }
-
-            const internalId = gn.core.Object.getInternalId(object);
-            const objectEvents = this._listeners.get(internalId);
-
-            if (!objectEvents || !objectEvents.has(type)) {
+            const objectEvents = this._listeners.get(gn.core.Object.getInternalId(object));
+            const entries = objectEvents && objectEvents.get(type);
+            if (!entries) {
                 return false;
             }
-
-            const eventListeners = objectEvents.get(type);
-            for (const entry of eventListeners) {
+            for (const entry of entries) {
                 if (entry.listener === listener && entry.context === context) {
-                    eventListeners.delete(entry);
-                    this._idCache.push(entry.id);
-
-                    if (eventListeners.size === 0) {
-                        objectEvents.delete(type);
-                        if (objectEvents.size === 0) {
-                            this._listeners.delete(internalId);
-                        }
-                    }
+                    this._removeEntry(entry);
                     return true;
                 }
             }
@@ -178,101 +292,78 @@ namespace gn.event {
             if (gn.lang.Var.isString(object)) {
                 return this.removeEventListenerById(this, object, id);
             }
-
-            const internalId = gn.core.Object.getInternalId(object);
-            const objectEvents = this._listeners.get(internalId);
-
-            if (!objectEvents) {
+            const entry = this._byId.get(id);
+            if (!entry || entry.targetId !== gn.core.Object.getInternalId(object) || (type && entry.type !== type)) {
                 return false;
             }
-
-            const typesToCheck = type ? [type] : Array.from(objectEvents.keys());
-
-            for (const t of typesToCheck) {
-                const eventListeners = objectEvents.get(t);
-                if (!eventListeners) {
-                    continue;
-                }
-
-                for (const entry of eventListeners) {
-                    if (entry.id === id) {
-                        eventListeners.delete(entry);
-                        this._idCache.push(id);
-
-                        if (eventListeners.size === 0) {
-                            objectEvents.delete(t);
-                            if (objectEvents.size === 0) {
-                                this._listeners.delete(internalId);
-                            }
-                        }
-                        return true;
-                    }
-                }
-            }
-            return false;
+            this._removeEntry(entry);
+            return true;
         }
 
         sendEvent(object, type, data, bubbles = false) {
             if (gn.lang.Var.isString(object)) {
-                return this.sendEvent(this, object, type);
+                return this.sendEvent(this, object, type, data);
             }
-
             const event = new gn.event.Event(type, object, data, bubbles);
             this.dispatchEvent(event);
+            return event;
         }
 
         dispatchEvent(event) {
-            if (!event || !event.sender) return;
-
-            this._bubblingStack.length = 0;
-
+            if (!event || !event.sender) {
+                return event;
+            }
+            if (!event.bubbles) {
+                this._dispatchToTarget(event.sender, event);
+                return event;
+            }
+            // path is computed up front (local array, dispatch can be re-entered from a listener)
+            const path = [];
             let current = event.sender;
             while (current) {
-                this._bubblingStack.push(current);
-                if (!event.bubbles) break;
+                path.push(current);
                 current = current.layoutParent || null;
             }
-
-            if (event.bubbles) {
-                for (let i = 0; i < this._bubblingStack.length; i++) {
-                    const target = this._bubblingStack[i];
-                    event.sender = target;
-                    this._dispatchToTarget(target, event);
-
-                    if (event.stopPropagation) {
-                        break;
-                    }
+            for (const target of path) {
+                if (target.disposed) {
+                    continue;
                 }
-            } else {
-                this._dispatchToTarget(event.sender, event);
+                event.sender = target;
+                this._dispatchToTarget(target, event);
+                if (event.propagationStopped) {
+                    break;
+                }
             }
+            return event;
         }
 
         _dispatchToTarget(target, event) {
-            const internalId = gn.core.Object.getInternalId(target);
-            const objectEvents = this._listeners.get(internalId);
-
-            if (!objectEvents) return;
-
-            const listeners = objectEvents.get(event.type);
-            if (!listeners || listeners.size === 0) return;
-
-            const listenersArray = Array.from(listeners);
-
-            for (const entry of listenersArray) {
-                if (!listeners.has(entry)) continue;
-
+            const objectEvents = this._listeners.get(target._internalId);
+            if (!objectEvents) {
+                return;
+            }
+            const entries = objectEvents.get(event.type);
+            if (!entries || entries.length === 0) {
+                return;
+            }
+            for (const entry of entries.slice()) {
+                if (entry.removed) {
+                    continue;
+                }
+                if (entry.context && entry.context.disposed) {
+                    this._removeEntry(entry);
+                    continue;
+                }
+                if (entry.once) {
+                    this._removeEntry(entry);
+                }
                 try {
                     entry.listener.call(entry.context || target, event);
                 } catch (error) {
-                    console.error(`Error in event listener for ${event.type}:`, error);
+                    console.error(`Error in event listener for "${event.type}":`, error);
                 }
-            }
-
-            if (listeners.size === 0) {
-                objectEvents.delete(event.type);
-                if (objectEvents.size === 0) {
-                    this._listeners.delete(internalId);
+                if (event._immediateStopped) {
+                    break;
                 }
             }
         }
@@ -281,59 +372,80 @@ namespace gn.event {
             if (gn.lang.Var.isString(object)) {
                 return this.hasListeners(this, object);
             }
-
-            const internalId = gn.core.Object.getInternalId(object);
-            const objectEvents = this._listeners.get(internalId);
-
+            const objectEvents = this._listeners.get(gn.core.Object.getInternalId(object));
             if (!objectEvents) {
                 return false;
             }
+            const entries = objectEvents.get(type);
+            return !!entries && entries.length > 0;
+        }
 
-            const listeners = objectEvents.get(type);
-            return listeners ? listeners.size > 0 : false;
+        /** true if object or any of its layout parents listens to one of the types */
+        chainHasListeners(object, types) {
+            let current = object;
+            while (current) {
+                for (const type of types) {
+                    if (this.hasListeners(current, type)) {
+                        return current;
+                    }
+                }
+                current = current.layoutParent || null;
+            }
+            return null;
         }
 
         getListenerCount(object, type) {
-            if (!this.hasListeners(object, type)) {
-                return 0;
-            }
-
-            const internalId = gn.core.Object.getInternalId(object);
-            return this._listeners.get(internalId).get(type).size;
+            const objectEvents = this._listeners.get(gn.core.Object.getInternalId(object));
+            const entries = objectEvents && objectEvents.get(type);
+            return entries ? entries.length : 0;
         }
 
         removeAllEventListeners(object) {
             if (gn.lang.Var.isString(object)) {
                 return this.removeAllEventListeners(this, object);
             }
-
-            const internalId = gn.core.Object.getInternalId(object);
-            const removed = this._listeners.delete(internalId);
-
-            for (const [key, id] of this._forwards) {
-                if (key.startsWith(internalId + '|')) {
+            const id = gn.core.Object.getInternalId(object);
+            let removed = false;
+            const objectEvents = this._listeners.get(id);
+            if (objectEvents) {
+                for (const entries of Array.from(objectEvents.values())) {
+                    for (const entry of entries.slice()) {
+                        this._removeEntry(entry);
+                    }
+                }
+                this._listeners.delete(id);
+                removed = true;
+            }
+            const asContext = this._byContext.get(id);
+            if (asContext) {
+                for (const entry of Array.from(asContext)) {
+                    this._removeEntry(entry);
+                }
+                this._byContext.delete(id);
+                removed = true;
+            }
+            for (const key of Array.from(this._forwards.keys())) {
+                const [src, , tgt] = key.split("|");
+                if (src === id || tgt === id) {
                     this._forwards.delete(key);
-                    this._idCache.push(id);
                 }
             }
-
             return removed;
         }
 
+        /** every `type` event of source is resent by target (with the same data and bubbling) */
         forwardEvent(source, type, target) {
             if (gn.lang.Var.isString(source)) {
                 return this.forwardEvent(this, source, type);
             }
-
-            const id = source.addEventListener(type, function (event) {
-                const clonedEvent = event.clone();
-                clonedEvent._sender = target;
-                target.sendEvent(clonedEvent.type, clonedEvent.data, clonedEvent.bubbles);
+            const key = `${gn.core.Object.getInternalId(source)}|${type}|${gn.core.Object.getInternalId(target)}`;
+            if (this._forwards.has(key)) {
+                return true;
+            }
+            const id = this.addEventListener(source, type, function (event) {
+                target.sendEvent(event.type, event.data, event.bubbles);
             }, target);
-
-            const key = `${source.internalId}|${type}|${target.internalId}`;
             this._forwards.set(key, id);
-
             return true;
         }
 
@@ -341,35 +453,35 @@ namespace gn.event {
             if (gn.lang.Var.isString(source)) {
                 return this.stopForwardEvent(this, source, type);
             }
-
-            const key = `${source.internalId}|${type}|${target.internalId}`;
+            const key = `${gn.core.Object.getInternalId(source)}|${type}|${gn.core.Object.getInternalId(target)}`;
             const id = this._forwards.get(key);
-
             if (!id) {
                 return false;
             }
-
             this._forwards.delete(key);
             return this.removeEventListenerById(source, id, type);
         }
-        _getNextId() {
-            return this._idCache.length ? this._idCache.pop() : ( this._nextId++ ).toString();
-        }
+
         dumpListeners() {
             const dump = {};
-            for ( const [ objId, events ] of this._listeners ) {
-                dump[ objId ] = {};
-                for ( const [ type, listeners ] of events ) {
-                    dump[ objId ][ type ] = listeners.size;
+            for (const [objId, events] of this._listeners) {
+                dump[objId] = {};
+                for (const [type, entries] of events) {
+                    dump[objId][type] = entries.length;
                 }
             }
             return dump;
+        }
+
+        get listenerCount() {
+            return this._byId.size;
         }
 
         static static() {
             gn.event.Emitter.instance(); // inits event system
         }
     }
+    Emitter._instance = null;
 
     class Timer extends gn.core.Object {
         constructor(interval) {
@@ -380,15 +492,14 @@ namespace gn.event {
             this._intervalId = null;
             this._boundTimeout = this._timeout.bind(this);
         }
-
         _destructor() {
-            this.stop();
+            this._stop();
         }
-        get enabled() { 
-            return this._enabled; 
+        get enabled() {
+            return this._enabled;
         }
         set enabled(value) {
-            if (this._enabled === value) {
+            if (this._enabled === !!value) {
                 return;
             }
             if (value) {
@@ -397,32 +508,35 @@ namespace gn.event {
                 this._stop();
             }
         }
-        get interval() { 
-            return this._interval; 
+        get interval() {
+            return this._interval;
         }
         set interval(value) {
             if (this._interval !== value) {
-                this._interval = Math.max(1, value);
+                this._interval = Math.max(0, value);
                 if (this._enabled) {
                     this.restart();
                 }
             }
         }
-        get singleShot() { 
-            return this._singleShot; 
+        get singleShot() {
+            return this._singleShot;
         }
-        set singleShot(value) { 
-            this._singleShot = value; 
+        set singleShot(value) {
+            this._singleShot = !!value;
         }
         _start() {
-            if (this._intervalId) {
-                this._stop();
+            this._stop();
+            if (this._singleShot) {
+                this._intervalId = window.setTimeout(this._boundTimeout, this._interval);
+            } else {
+                this._intervalId = window.setInterval(this._boundTimeout, this._interval);
             }
-            this._intervalId = window.setInterval(this._boundTimeout, this._interval);
             this._enabled = true;
         }
         _stop() {
-            if (this._intervalId) {
+            if (this._intervalId !== null) {
+                window.clearTimeout(this._intervalId);
                 window.clearInterval(this._intervalId);
                 this._intervalId = null;
             }
@@ -430,41 +544,50 @@ namespace gn.event {
         }
         start(interval = null) {
             if (interval !== null) {
-                this.interval = interval;
+                this._interval = Math.max(0, interval);
             }
-            this.enabled = true;
+            this.restart();
         }
         restart() {
-            if (this._enabled) {
-                this._stop();
-            }
             this._start();
         }
         stop() {
-            this.enabled = false;
+            this._stop();
         }
         _timeout() {
-            if (!this._enabled) {
+            if (!this._enabled || this._disposed) {
                 return;
             }
-
-            this.sendEvent('timeout');
-
             if (this._singleShot) {
-                this.stop();
+                this._intervalId = null;
+                this._enabled = false;
             }
+            this.sendEvent("timeout");
         }
+        /**
+         * Calls func with obj as this after timeout ms, unless obj is disposed by then.
+         * @returns handle that can be passed to gn.event.Timer.cancel
+         */
         static singleShot(obj, func, timeout = 0) {
-            if (typeof func !== 'function') {
-                throw new TypeError('Must be a function');
+            if (typeof func !== "function") {
+                throw new TypeError("Must be a function");
             }
-
             return setTimeout(() => {
-                if (obj && !obj._disposed) {
+                if (!obj || !obj.disposed) {
                     func.call(obj);
                 }
             }, timeout);
         }
+        static cancel(handle) {
+            clearTimeout(handle);
+        }
+        /** Calls func on the next animation frame unless obj is disposed */
+        static nextFrame(obj, func) {
+            return requestAnimationFrame(() => {
+                if (!obj || !obj.disposed) {
+                    func.call(obj);
+                }
+            });
+        }
     }
-    Emitter._instance = null;
 }

@@ -12,6 +12,9 @@ const upload = cont.add(new gn.ui.control.Button("Upload", "gn-primary"));
 upload.addEventListener("click", () => this._upload(file.files), this);
 ```
 
+Open `example/demo.html` (served over http, e.g. `python3 -m http.server` in this folder) for a tour of
+forms, lists, tiles, dialogs, menus, floating windows, routing and dark mode.
+
 ## Building
 
 ```
@@ -45,8 +48,39 @@ namespace gn.ui.container {
 }
 ```
 
+Files are ordered by what they need while loading (`extends` and namespaced names used by top level statements).
+The builder now has its own JS tokenizer (strings, template literals, regex, comments), so the old known issues are gone:
+switch statements, trailing new lines and objects without trailing commas all work, and syntax errors are reported with file and line.
+
+## What is in the box
+
+| Namespace | Contents |
+| --- | --- |
+| `gn.core` | `Object` (ids, events, `dispose`, `own`), `Action` (menus, shortcuts) |
+| `gn.event` | `Emitter`, `Event`, `Timer`; managers for pointer, drag, file drop, wheel, touch scroll, focus, keyboard + shortcuts, resize |
+| `gn.ui.basic` | `Widget`, `Label`, `Icon`, `Image`, `Link`, `Spacer` |
+| `gn.ui.container` | `Row`, `Column`, `Grid`, `Stack` (animated), `Split`, `Scroll` (custom), `ScrollSys` (native) |
+| `gn.ui.input` | `Line`, `Email`, `Password`, `Number`, `MultiLine`, `CheckBox`, `Switch`, `Range`, `Color`, `Date`, `File`, `ComboBox` (filterable), `MultiComboBox` |
+| `gn.ui.control` | `Button`, `ToggleButton`, `Menu` (sub menus, keyboard), `Breadcrumb`, `SearchBar`, `TabView` |
+| `gn.ui.form` | `Form` (labels, validation, submit on Enter), `Validators` |
+| `gn.ui.popup` | `PopupBase`, `Dialog` (`alert`, `confirm`, `prompt`), `Toast`, `PopupManager`, `Placement`, tooltips |
+| `gn.ui.window` | `Window`, `WindowManager` (hash routing, title, guards), `FloatingWindow` (move, resize, maximize) |
+| `gn.ui.list` / `gn.ui.tile` | tree `List` and folder style `TileContainer`, both with search and sorting |
+| `gn.ui.anim` | `Animation` (Web Animations API, presets, cancellation, reduced motion) |
+| `gn.model` | `TreeModel`, `FilterSortTreeModel`, `SelectionModel` |
+| `gn.io` | `Request` (fetch with timeouts, interceptors, auth, upload progress), `Storage`, `Cookie`, `Url`, `Clipboard` |
+| `gn.locale` | `LocaleManager`, `LocaleString` (live re-translation, plurals, fallback locale) |
+
+## Tests
+
+```
+python3 builder.py && node tests/node_test.js          # events, dispose, models, protobuf, locale, store
+python3 -m http.server 8765 &                          # then
+python3 tests/browser_test.py                          # demo interactions in headless Chromium (playwright)
+```
+
 ## Known issues
-- builderJS doesnt recognize well switch statements so each case/default should have its own break
-- last thing in a file must be "}" as any new lines mess with builderJS
-- all values in normal js objects "{}" should have commas after them
-- webside should not be scolable as this breaks popups
+
+- `gn.ui.container.Scroll` is a custom scroll (transform based). For long, simple pages `ScrollSys` (native scrolling) is cheaper.
+- `TableModel` is not implemented yet.
+- `OidcClient` checks the id token claims but not its signature; your API must validate access tokens (it has to anyway).

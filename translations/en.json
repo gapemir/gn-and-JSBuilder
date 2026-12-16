@@ -1,8 +1,8 @@
 {
-    "locale" : "en",
-    "n-plurals" : 2,
-    "plural" : "return n == 1 ? 0 : 1;",
-    "tr":{
+    "locale": "en",
+    "n-plurals": 2,
+    "plural": "return n == 1 ? 0 : 1;",
+    "tr": {
         "BACK": "Back",
         "FORWARD": "Forward",
         "CANCEL": "Cancel",
@@ -19,11 +19,38 @@
         "SUCCESS": "Success",
         "LOGIN": "Login",
         "LOGOUT": "Logout",
-        "DOWNLOAD" : "Download",
-        "UPLOAD" : "Upload",
-        "SELECT_FILE" : "Select File",
-        "%1_SHOULD_NOT_BE_EMPTY" : "%1 should not be empty",
-
-        "TEST_%1": ["ONE_%1_TEST", "TWO_%1_TESTS"]
+        "DOWNLOAD": "Download",
+        "UPLOAD": "Upload",
+        "SELECT_FILE": "Select File",
+        "%1_SHOULD_NOT_BE_EMPTY": "%1 should not be empty",
+        "TEST_%1": [
+            "ONE_%1_TEST",
+            "TWO_%1_TESTS"
+        ],
+        "OK": "OK",
+        "CLOSE": "Close",
+        "CLEAR": "Clear",
+        "HOME": "Home",
+        "UP": "Up",
+        "NO_ITEMS": "Nothing here yet",
+        "NO_RESULTS": "No results",
+        "NO_RESULTS_FOR_%1": "No results for “%1”",
+        "%1_RESULTS": [
+            "%1 result",
+            "%1 results"
+        ],
+        "EMPTY_FOLDER": "This folder is empty",
+        "SORT": "Sort",
+        "NAME_A_Z": "Name A-Z",
+        "NAME_Z_A": "Name Z-A",
+        "NEWEST_FIRST": "Newest first",
+        "OLDEST_FIRST": "Oldest first",
+        "MAXIMIZE": "Maximize",
+        "FIELD_REQUIRED": "This field is required",
+        "INVALID_EMAIL": "Invalid e-mail address",
+        "MIN_LENGTH_%1": "At least %1 characters",
+        "MAX_LENGTH_%1": "At most %1 characters",
+        "INVALID_VALUE": "Invalid value",
+        "VALUES_DO_NOT_MATCH": "Values do not match"
     }
 }
